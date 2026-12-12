@@ -58,6 +58,10 @@ export class UserController {
       throw new ForbiddenException('You can only update your own user profile');
     }
 
+    if (req.user.role !== 'ADMIN' && updateUserDto.role !== undefined) {
+      throw new ForbiddenException('Only administrators may change account roles');
+    }
+
     const updateData: any = { ...updateUserDto };
     if (updateUserDto.password) {
       updateData.password = await bcrypt.hash(updateUserDto.password, 12);

@@ -5,8 +5,8 @@ import {
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
-import { Observable } from 'rxjs';
-import { tap } from 'rxjs/operators';
+import { Observable, defer } from 'rxjs';
+import { concatMap } from 'rxjs/operators';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -27,78 +27,83 @@ export class AuditLogInterceptor implements NestInterceptor {
     }
 
     const userId = user.userId;
-    const resourceId = params.id || params.memberId || params.peerId;
+    const resourceId = params?.id || params?.memberId || params?.peerId;
     const modelName = this.getModelName(entityType);
 
-    // We fetch the "before" state synchronously before passing to the handler
-    let beforeStatePromise = Promise.resolve(null);
-    if (
-      resourceId &&
-      ['PATCH', 'PUT', 'DELETE'].includes(method) &&
-      modelName
-    ) {
-      try {
-        const model = (this.prisma as any)[modelName];
-        if (model) {
-          beforeStatePromise = model.findUnique({
-            where: { id: resourceId },
-          });
-        }
-      } catch (e) {
-        // Ignore error
+    // Prisma executes lazily, so await the snapshot before subscribing to
+    // the mutation. A failed audit must not make a completed edit look failed.
+    return defer(async () => {
+      if (
+        !resourceId ||
+        !['PATCH', 'PUT', 'DELETE'].includes(method) ||
+        !modelName
+      ) {
+        return null;
       }
-    }
-
-    return next.handle().pipe(
-      tap(async (response) => {
-        try {
-          const beforeState = await beforeStatePromise;
-          const entityId = resourceId || response?.id;
-          if (!entityId) return;
-
-          let action = 'CREATE';
-          if (method === 'DELETE') {
-            action = 'DELETE';
-          } else if (['PATCH', 'PUT'].includes(method)) {
-            action = 'UPDATE';
-          }
-
-          const changes = {
-            action,
-            before: this.sanitizeState(beforeState),
-            after: action === 'DELETE' ? null : this.sanitizeState(response),
-          };
-
-          await this.prisma.revision.create({
-            data: {
-              entityType,
-              entityId,
-              changes: JSON.stringify(changes),
-              userId,
-            },
-          });
-        } catch (e) {
-          console.error('Audit logging failed:', e);
-        }
-      }),
+      try {
+        return await (this.prisma as any)[modelName].findUnique({
+          where: { id: resourceId },
+        });
+      } catch {
+        return null;
+      }
+    }).pipe(
+      concatMap((before) =>
+        next.handle().pipe(
+          concatMap(async (response) => {
+            const entityId = resourceId || response?.id;
+            if (!entityId) return response;
+            const action =
+              method === 'DELETE'
+                ? 'DELETE'
+                : method === 'POST'
+                  ? 'CREATE'
+                  : 'UPDATE';
+            try {
+              const changes = JSON.stringify(
+                {
+                  action,
+                  before,
+                  after: action === 'DELETE' ? null : response,
+                },
+                (key, value) => (this.redacted.has(key) ? undefined : value),
+              );
+              await this.prisma.revision.create({
+                data: { entityType, entityId, changes, userId },
+              });
+            } catch (e) {
+              console.error('Audit logging failed:', e);
+            }
+            return response;
+          }),
+        ),
+      ),
     );
   }
 
-  private sanitizeState(state: any): any {
-    if (!state) return state;
-    const sanitized = { ...state };
-    delete sanitized.password;
-    delete sanitized.passwordHash;
-    delete sanitized.token;
-    delete sanitized.accessToken;
-    delete sanitized.refreshToken;
-    return sanitized;
-  }
+  private readonly redacted = new Set([
+    'password',
+    'passwordHash',
+    'token',
+    'accessToken',
+    'access_token',
+    'refreshToken',
+    'refresh_token',
+    'apiKey',
+    'avatarUrl',
+    'imageUrl',
+    'dnaMarkers',
+    'dnaSampleId',
+    'patrilinealDna',
+    'matrilinealDna',
+  ]);
 
   private getEntityType(path: string): string | null {
     const pathLower = path.toLowerCase();
     if (pathLower.includes('/federation/peers')) return 'FEDERATION_PEER';
     if (pathLower.includes('/members')) return 'PROJECT_MEMBER';
+    if (pathLower.endsWith('/cross-check')) return null;
+    if (pathLower.endsWith('/ai/ocr')) return 'OCR_TASK';
     if (pathLower.includes('/persons')) return 'PERSON';
     if (pathLower.includes('/branches')) return 'BRANCH';
     if (pathLower.includes('/kinship-relation')) return 'KINSHIP_RELATION';

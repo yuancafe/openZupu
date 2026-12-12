@@ -6,6 +6,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { KinshipRelationService } from '../kinship-relation/kinship-relation.service';
 import { ProjectService } from '../project/project.service';
 
 @Injectable()
@@ -13,6 +14,7 @@ export class McpService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly projectService: ProjectService,
+    private readonly relations: KinshipRelationService,
   ) {}
 
   async listTools() {
@@ -107,6 +109,14 @@ export class McpService {
   }
 
   async callTool(name: string, args: any, userId: string, isAdmin: boolean) {
+    const project = isAdmin ? undefined : {
+      OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+    };
+    const personSummary = {
+      id: true, projectId: true, surname: true, givenName: true, sex: true,
+      birthDate: true, deathDate: true, generationNumber: true,
+      generationCharacter: true, isLiving: true,
+    } as const;
     switch (name) {
       case 'list_projects': {
         const projects = await this.projectService.findAll(userId, isAdmin);
@@ -120,7 +130,7 @@ export class McpService {
         if (!projectId || !query) {
           throw new BadRequestException('projectId and query are required');
         }
-        await this.projectService.checkProjectAccess(projectId, userId, 'VIEWER');
+        if (!isAdmin) await this.projectService.checkProjectAccess(projectId, userId, 'VIEWER');
 
         const persons = await this.prisma.person.findMany({
           where: {
@@ -131,6 +141,7 @@ export class McpService {
               { givenName: { contains: query.trim(), mode: 'insensitive' } as any },
             ],
           },
+          select: personSummary,
           take: 50,
         });
 
@@ -146,11 +157,14 @@ export class McpService {
         }
 
         const person = await this.prisma.person.findUnique({
-          where: { id: personId },
-          include: {
+          where: { id: personId, project, isLiving: false },
+          select: {
+            ...personSummary,
+            biography: true,
             names: true,
-            ancestralPlace: true,
+            ancestralPlace: { select: { name: true } },
             relationsAsFrom: {
+              where: { project, toPerson: { project, isLiving: false } },
               include: {
                 toPerson: {
                   select: { id: true, surname: true, givenName: true },
@@ -158,6 +172,7 @@ export class McpService {
               },
             },
             relationsAsTo: {
+              where: { project, fromPerson: { project, isLiving: false } },
               include: {
                 fromPerson: {
                   select: { id: true, surname: true, givenName: true },
@@ -171,7 +186,7 @@ export class McpService {
           throw new NotFoundException('Person not found or is currently living');
         }
 
-        await this.projectService.checkProjectAccess(person.projectId, userId, 'VIEWER');
+        if (!isAdmin) await this.projectService.checkProjectAccess(person.projectId, userId, 'VIEWER');
 
         return {
           content: [{ type: 'text', text: JSON.stringify(person, null, 2) }],
@@ -195,7 +210,7 @@ export class McpService {
           throw new BadRequestException('projectId, surname and givenName are required');
         }
 
-        await this.projectService.checkProjectAccess(projectId, userId, 'EDITOR');
+        if (!isAdmin) await this.projectService.checkProjectAccess(projectId, userId, 'EDITOR');
 
         const person = await this.prisma.person.create({
           data: {
@@ -235,7 +250,7 @@ export class McpService {
           throw new BadRequestException('projectId, fromPersonId, toPersonId and relationType are required');
         }
 
-        await this.projectService.checkProjectAccess(projectId, userId, 'EDITOR');
+        if (!isAdmin) await this.projectService.checkProjectAccess(projectId, userId, 'EDITOR');
 
         // Confirm both persons exist and belong to the project
         const fromPerson = await this.prisma.person.findUnique({ where: { id: fromPersonId } });
@@ -264,16 +279,17 @@ export class McpService {
           inverseRelationType = 'SPOUSE_OF';
         }
 
-        const relation = await this.prisma.kinshipRelation.create({
-          data: {
+        const relation = await this.relations.create(
+          {
             projectId,
             fromPersonId,
             toPersonId,
             relationType,
-            inverseRelationType,
+            inverseRelationType: inverseRelationType ?? undefined,
             status: 'CONFIRMED',
           },
-        });
+          { userId, role: isAdmin ? 'ADMIN' : 'USER' },
+        );
 
         // Audit log revision
         await this.logRevision(
@@ -301,9 +317,12 @@ export class McpService {
           throw new BadRequestException('projectId is required');
         }
 
-        await this.projectService.checkProjectAccess(projectId, userId, 'VIEWER');
+        if (!isAdmin) await this.projectService.checkProjectAccess(projectId, userId, 'VIEWER');
 
-        const persons = await this.prisma.person.findMany({ where: { projectId } });
+        const persons = await this.prisma.person.findMany({
+          where: { projectId, isLiving: false },
+          select: { id: true, surname: true, givenName: true, sex: true, birthDate: true, generationNumber: true },
+        });
         const duplicates = [];
         const map = new Map<string, any[]>();
 
@@ -343,15 +362,24 @@ export class McpService {
           throw new BadRequestException('projectId is required');
         }
 
-        await this.projectService.checkProjectAccess(projectId, userId, 'VIEWER');
+        if (!isAdmin) await this.projectService.checkProjectAccess(projectId, userId, 'VIEWER');
 
         const project = await this.prisma.project.findUnique({ where: { id: projectId } });
         if (!project) {
           throw new NotFoundException('Project not found');
         }
 
-        const persons = await this.prisma.person.findMany({ where: { projectId } });
-        const relations = await this.prisma.kinshipRelation.findMany({ where: { projectId } });
+        const persons = await this.prisma.person.findMany({
+          where: { projectId, isLiving: false },
+          select: { id: true, surname: true, givenName: true, sex: true, birthDate: true, generationNumber: true },
+        });
+        const relations = await this.prisma.kinshipRelation.findMany({
+          where: {
+            projectId,
+            fromPerson: { projectId, isLiving: false },
+            toPerson: { projectId, isLiving: false },
+          },
+        });
 
         const escapeXml = (str: string | null | undefined): string => {
           if (!str) return '';
@@ -377,7 +405,7 @@ export class McpService {
 
         for (const p of persons) {
           const fullName = `${p.surname || ''}${p.givenName || ''}`;
-          graphml += `    <node id="${p.id}">
+          graphml += `    <node id="${escapeXml(p.id)}">
       <data key="name">${escapeXml(fullName)}</data>
       <data key="sex">${escapeXml(p.sex)}</data>
       <data key="birth">${escapeXml(p.birthDate)}</data>
@@ -385,7 +413,7 @@ export class McpService {
         }
 
         for (const r of relations) {
-          graphml += `    <edge source="${r.fromPersonId}" target="${r.toPersonId}">
+          graphml += `    <edge source="${escapeXml(r.fromPersonId)}" target="${escapeXml(r.toPersonId)}">
       <data key="type">${escapeXml(r.relationType)}</data>
     </edge>\n`;
         }

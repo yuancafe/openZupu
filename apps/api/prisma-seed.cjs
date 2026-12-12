@@ -1,7 +1,7 @@
 /* eslint-disable */
 // Rich 200+ multi-project demo seed script
 // Run via: node prisma-seed.cjs
-// Cleans existing demo data and seeds projects: Zhang Clan, Li Clan, Chen Clan, and Wang Clan with cross-project associations, DNA matches, classmates, and adoption cross-genealogy tracking.
+// Initializes an empty database with projects: Zhang Clan, Li Clan, Chen Clan, and Wang Clan with cross-project associations, DNA matches, classmates, and adoption cross-genealogy tracking.
 
 let PrismaClient;
 try {
@@ -15,62 +15,26 @@ try {
 
 const prisma = new PrismaClient();
 
-const demoProjectNames = [
-  '张氏大成宗谱 · 江南支派',
-  '李氏家乘 · 吴郡支派',
-  '陈氏宗谱 · 渤海支派',
-  '王氏宗谱 · 豫章支派'
-];
-
 async function main() {
-  console.log('[seed] Cleaning up existing demo projects and users...');
-  
-  // Clean all relational records across the target projects in a safe, non-violating sequence
-  const targetProjectIds = (await prisma.project.findMany({
-    where: { name: { in: demoProjectNames } },
-    select: { id: true }
-  })).map(p => p.id);
-
-  if (targetProjectIds.length > 0) {
-    const demoPersons = await prisma.person.findMany({
-      where: { projectId: { in: targetProjectIds } },
-      select: { id: true }
-    });
-    const demoPersonIds = demoPersons.map(p => p.id);
-
-    await prisma.kinshipRelation.deleteMany({
-      where: {
-        OR: [
-          { projectId: { in: targetProjectIds } },
-          { fromPersonId: { in: demoPersonIds } },
-          { toPersonId: { in: demoPersonIds } }
-        ]
-      }
-    });
-    
-    await prisma.officeOccupation.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    await prisma.statusRecord.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    await prisma.socialAssociation.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    
-    const persons = await prisma.person.findMany({ where: { projectId: { in: targetProjectIds } }, select: { id: true } });
-    const personIds = persons.map(p => p.id);
-    await prisma.customField.deleteMany({ where: { entityId: { in: personIds } } });
-    
-    await prisma.person.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    await prisma.projectMember.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    await prisma.generation.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    await prisma.branch.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    await prisma.source.deleteMany({ where: { projectId: { in: targetProjectIds } } });
-    await prisma.project.deleteMany({ where: { id: { in: targetProjectIds } } });
+  if (process.env.DEMO_MODE !== 'true') {
+    console.log('[seed] Demo mode disabled. Skipping.');
+    return;
   }
+  await prisma.$transaction(async (tx) => {
+    // Serialize concurrent starts. Seed all or nothing, never replace user data.
+    await tx.$executeRawUnsafe('LOCK TABLE "User", "Project" IN SHARE ROW EXCLUSIVE MODE');
+    if (await tx.user.count() || await tx.project.count() || await tx.place.count()) {
+      console.log('[seed] Existing database. Skipping.');
+      return;
+    }
+    await seedDemo(tx);
+  }, { timeout: 120000 });
+}
 
-  // Clean users
-  const usernames = ['admin', 'zhang_curator', 'guest'];
-  await prisma.user.deleteMany({ where: { username: { in: usernames } } });
-
+async function seedDemo(prisma) {
   console.log('[seed] Seeding rich demo user database...');
   const bcrypt = require('bcrypt');
-  const adminPassword = await bcrypt.hash('admin123', 12);
+  const adminPassword = await bcrypt.hash(process.env.DEMO_ADMIN_PASSWORD || require('node:crypto').randomUUID(), 12);
   const admin = await prisma.user.create({
     data: {
       username: 'admin',
@@ -80,7 +44,7 @@ async function main() {
     },
   });
 
-  const editorPassword = await bcrypt.hash('editor123', 12);
+  const editorPassword = await bcrypt.hash(process.env.DEMO_EDITOR_PASSWORD || require('node:crypto').randomUUID(), 12);
   const zhangCurator = await prisma.user.create({
     data: {
       username: 'zhang_curator',
@@ -94,7 +58,7 @@ async function main() {
     data: {
       username: 'guest',
       email: 'guest@openzupu.demo',
-      password: editorPassword,
+      password: await bcrypt.hash(require('node:crypto').randomUUID(), 12),
       role: 'USER',
     },
   });
@@ -119,7 +83,7 @@ async function main() {
   const projectZhang = await prisma.project.create({
     data: {
       name: '张氏大成宗谱 · 江南支派',
-      description: '演示数据一：江南张氏支系谱牒，包含 100+ 成员。本谱有女性成员【张致雅】联姻嫁入李氏宗谱，成员【张致新】与陈氏宗谱【陈怀祖】为同窗好友。特别载有第十四代【张宇轩】出嗣豫章王氏为子，通过 Y-DNA 测试，其王氏曾孙【王绍祥】与本谱主编【张浩然】指纹高度吻合，证实了出嗣记录。',
+      description: '从南京上元县的张守仁一家读起。张致雅嫁入吴郡李氏，张宇轩出嗣豫章王氏，两条线索可在邻谱互查。',
       projectType: 'CLAN',
       defaultPrivacy: 'Private',
       ownerId: zhangCurator.id,
@@ -140,7 +104,7 @@ async function main() {
   const projectLi = await prisma.project.create({
     data: {
       name: '李氏家乘 · 吴郡支派',
-      description: '演示数据二：吴门李氏商贾望族，包含 50+ 成员。本谱通过跨族谱联姻关系与张氏宗谱【张致雅】互通，并育有后代【李怀】。',
+      description: '李万年与张致雅的婚姻，连接了苏州与南京两支。可从李怀的档案回溯母系亲属。',
       projectType: 'CLAN',
       defaultPrivacy: 'Private',
       ownerId: zhangCurator.id,
@@ -161,7 +125,7 @@ async function main() {
   const projectChen = await prisma.project.create({
     data: {
       name: '陈氏宗谱 · 渤海支派',
-      description: '演示数据三：海派陈氏书香世家，主要记载近代学者成员，包含 30+ 成员。其中【陈怀祖】与张氏【张致新】为上海南洋公学同班同学，且通过 Y-DNA 测试发现二人存在近 2000 年内的同宗父系关联。',
+      description: '收录陈怀祖的求学与任职经历。南洋公学的一段同窗记录，将陈、张两家联系起来。',
       projectType: 'CLAN',
       defaultPrivacy: 'Private',
       ownerId: zhangCurator.id,
@@ -182,7 +146,7 @@ async function main() {
   const projectWang = await prisma.project.create({
     data: {
       name: '王氏宗谱 · 豫章支派',
-      description: '演示数据四：江西豫章王氏族谱，包含 30+ 成员。本谱记载了第十四代【王宇轩】（原系江南张氏，出嗣王氏为子），并通过其曾孙【王绍祥】的 Y-DNA 数据成功匹配张氏家族，印证了族谱中“承嗣”的真实性。',
+      description: '王宇轩原姓张。对照两部谱书中的名字与亲属记录，可查阅他出嗣前后的世系。',
       projectType: 'CLAN',
       defaultPrivacy: 'Private',
       ownerId: zhangCurator.id,
@@ -440,14 +404,16 @@ async function main() {
     while (createdCount < count && queue.length > 0) {
       const parent = queue.shift();
       const parentGen = parent.generationNumber || startGen;
-      const numChildren = Math.floor(Math.random() * 2) + 1; // 1-2 children
+      const numChildren = 5; // Keep the sample within three descendant generations.
       
       for (let i = 0; i < numChildren; i++) {
         if (createdCount >= count) break;
-        const sex = Math.random() > 0.4 ? 'Male' : 'Female';
-        const given = givenNames[personIndex % givenNames.length];
+        const sex = personIndex % 5 < 3 ? 'Male' : 'Female';
+        const given = personIndex < givenNames.length
+          ? givenNames[personIndex]
+          : '怀' + givenNames[personIndex - givenNames.length][1];
         personIndex++;
-        const birthYear = parseInt(parent.birthDate?.split('-')[0] || '1880') + 26 + Math.floor(Math.random() * 6);
+        const birthYear = parseInt(parent.birthDate?.split('-')[0] || '1880') + 22 + i * 2;
         
         const child = await prisma.person.create({
           data: {
@@ -481,11 +447,30 @@ async function main() {
     console.log(`[seed] Programmed ${createdCount} bulk descendants for ${surnamePattern} Clan under project ${project.name}`);
   }
 
+  // Illustrative material only. None of these records claim historical authenticity.
+  for (const [book, title, origin, destination, person] of [
+    [projectZhang, '上元张氏支谱 · 世系卷', placeNanjing, placeSuzhou, zhang.zhiya],
+    [projectLi, '吴门李氏家乘 · 世表', placeSuzhou, placeShanghai, li.lihuai],
+    [projectChen, '陈氏家传 · 求学记', placeShanghai, placeNanjing, chen.chenhuaizu],
+    [projectWang, '豫章王氏宗谱 · 承嗣记', placeNanjing, placeNanchang, wang.yuxuan_shadow],
+  ]) {
+    await prisma.source.create({ data: {
+      projectId: book.id, title, sourceType: 'BOOK', volume: '卷一',
+      notes: '虚构文献，仅用于演示谱书编目与资料检索。'
+    }});
+    await prisma.person.update({ where: { id: person.id }, data: {
+      nativePlaceId: origin.id, residencePlaceId: destination.id,
+    }});
+  }
+  await prisma.generation.createMany({ data: [...'守致宇浩'].map((character, i) => ({
+    projectId: projectZhang.id, generationNumber: 12 + i, character, poem: '守 致 宇 浩',
+  })) });
+
   // Generate program descendants
   await generateBulkDescendants(projectZhang, zhang.yujia, 90, '张', 14, 'O-M122');
-  await generateBulkDescendants(projectLi, li.lihuai, 45, '李', 20, 'O-CTS201');
-  await generateBulkDescendants(projectChen, chen.chenhuaizu, 25, '陈', 24, 'O-M122');
-  await generateBulkDescendants(projectWang, wang.wangxian, 25, '王', 15, 'O-M122');
+  await generateBulkDescendants(projectLi, li.lihuai, 47, '李', 20, 'O-CTS201');
+  await generateBulkDescendants(projectChen, chen.chenhuaizu, 28, '陈', 24, 'O-M122');
+  await generateBulkDescendants(projectWang, wang.wangxian, 26, '王', 15, 'O-M122');
 
 
   // ==========================================
@@ -691,7 +676,7 @@ async function main() {
 
 main()
   .catch((e) => {
-    console.error('[seed] ❌ Seeding failed:', e);
+    console.error('[seed] Failed to initialize demo', e.code ?? e.name);
     process.exit(1);
   })
   .finally(async () => {

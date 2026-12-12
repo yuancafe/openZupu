@@ -1,4 +1,4 @@
-import { IsString, IsOptional } from 'class-validator';
+import { IsString, IsOptional, IsIn } from 'class-validator';
 
 export class AddProjectMemberDto {
   @IsString()
@@ -13,11 +13,11 @@ export class AddProjectMemberDto {
   @IsOptional()
   email?: string;
 
-  @IsString()
+  @IsIn(['OWNER', 'ADMIN', 'EDITOR', 'VIEWER'])
   role: string;
 }
 
 export class UpdateProjectMemberDto {
-  @IsString()
+  @IsIn(['OWNER', 'ADMIN', 'EDITOR', 'VIEWER'])
   role: string;
 }

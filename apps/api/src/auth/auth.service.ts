@@ -1,6 +1,10 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+
+type Account = { id: string; username: string; role: string };
+const refreshLifetime = 7 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
@@ -9,95 +13,93 @@ export class AuthService {
     private jwtService: JwtService,
   ) {}
 
-  async login(user: any) {
-    this.cleanExpiredTokens().catch(() => {});
-    const payload = { username: user.username, sub: user.id, role: user.role };
-    const accessToken = this.jwtService.sign(payload, { expiresIn: '15m' });
-    const refreshToken = this.jwtService.sign({ sub: user.id }, { expiresIn: '7d' });
-
-    // Store refresh token in database
-    await this.prisma.refreshToken.create({
-      data: {
-        token: refreshToken,
-        userId: user.id,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      },
-    });
-
+  private issueTokens({ id, username, role }: Account) {
     return {
-      access_token: accessToken,
-      refresh_token: refreshToken,
-      user: {
-        id: user.id,
-        username: user.username,
-        role: user.role,
-      },
+      access_token: this.jwtService.sign(
+        { sub: id, username, role },
+        { expiresIn: '15m' },
+      ),
+      // Concurrent logins by the same user must not produce identical JWTs.
+      refresh_token: this.jwtService.sign(
+        { sub: id, tokenUse: 'refresh' },
+        { expiresIn: '7d', jwtid: randomUUID() },
+      ),
+      user: { id, username, role },
     };
   }
 
-  async refresh(refreshToken: string) {
-    this.cleanExpiredTokens().catch(() => {});
-    try {
-      const decoded = this.jwtService.verify(refreshToken);
-      const userId = decoded.sub;
-
-      const dbToken = await this.prisma.refreshToken.findUnique({
-        where: { token: refreshToken },
-        include: { user: true },
-      });
-
-      if (!dbToken || dbToken.expiresAt < new Date()) {
-        if (dbToken) {
-          await this.prisma.refreshToken.delete({ where: { id: dbToken.id } }).catch(() => {});
-        }
-        throw new UnauthorizedException('Invalid or expired refresh token');
-      }
-
-      // Rotate token: delete old token, create new ones
-      await this.prisma.refreshToken.delete({ where: { id: dbToken.id } }).catch(() => {});
-
-      const user = dbToken.user;
-      const payload = { username: user.username, sub: user.id, role: user.role };
-      const newAccessToken = this.jwtService.sign(payload, { expiresIn: '15m' });
-      const newRefreshToken = this.jwtService.sign({ sub: user.id }, { expiresIn: '7d' });
-
-      await this.prisma.refreshToken.create({
-        data: {
-          token: newRefreshToken,
-          userId: user.id,
-          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-        },
-      });
-
-      return {
-        access_token: newAccessToken,
-        refresh_token: newRefreshToken,
-        user: {
-          id: user.id,
-          username: user.username,
-          role: user.role,
-        },
-      };
-    } catch (err) {
-      throw new UnauthorizedException('Invalid or expired refresh token');
-    }
+  async login(user: Account) {
+    void this.cleanExpiredTokens();
+    const tokens = this.issueTokens(user);
+    await this.prisma.refreshToken.create({
+      data: {
+        token: tokens.refresh_token,
+        userId: user.id,
+        expiresAt: new Date(Date.now() + refreshLifetime),
+      },
+    });
+    return tokens;
   }
 
-  async logout(refreshToken: string) {
+  async refresh(refreshToken: string) {
+    const invalid = new UnauthorizedException(
+      'Invalid or expired refresh token',
+    );
+    let decoded: { sub: string; tokenUse?: string; role?: string };
     try {
+      decoded = this.jwtService.verify(refreshToken);
+    } catch {
+      throw invalid;
+    }
+    // Pre-upgrade refresh tokens have only a subject. They must also be
+    // present in the session table and are replaced on first use.
+    if (
+      !decoded.sub ||
+      decoded.role ||
+      (decoded.tokenUse !== undefined && decoded.tokenUse !== 'refresh')
+    )
+      throw invalid;
+
+    const session = await this.prisma.refreshToken.findUnique({
+      where: { token: refreshToken },
+      include: { user: { select: { id: true, username: true, role: true } } },
+    });
+    if (!session || session.userId !== decoded.sub) throw invalid;
+    if (session.expiresAt <= new Date()) {
       await this.prisma.refreshToken.deleteMany({
         where: { token: refreshToken },
       });
-    } catch (err) {
-      // Ignore errors if token already deleted
+      throw invalid;
     }
+
+    const tokens = this.issueTokens(session.user);
+    // Atomic compare-and-set: only one refresh may consume this exact token.
+    const updated = await this.prisma.refreshToken.updateMany({
+      where: {
+        id: session.id,
+        token: refreshToken,
+        expiresAt: { gt: new Date() },
+      },
+      data: {
+        token: tokens.refresh_token,
+        expiresAt: new Date(Date.now() + refreshLifetime),
+      },
+    });
+    if (updated.count !== 1) throw invalid;
+    return tokens;
+  }
+
+  async logout(refreshToken: string) {
+    await this.prisma.refreshToken.deleteMany({
+      where: { token: refreshToken },
+    });
   }
 
   private async cleanExpiredTokens() {
-    await this.prisma.refreshToken.deleteMany({
-      where: {
-        expiresAt: { lt: new Date() },
-      },
-    }).catch(() => {});
+    await this.prisma.refreshToken
+      .deleteMany({
+        where: { expiresAt: { lt: new Date() } },
+      })
+      .catch(() => {});
   }
 }

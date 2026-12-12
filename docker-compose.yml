@@ -1,25 +1,38 @@
-version: '3.8'
-
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: openzupu
+      POSTGRES_DB: openzupu
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openzupu"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
   api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     environment:
-      - DATABASE_URL=file:./dev.db
-      - JWT_SECRET=${JWT_SECRET}
-    volumes:
-      - ./packages/database/prisma/dev.db:/app/packages/database/prisma/dev.db
-
+      DATABASE_URL: postgresql://openzupu:${POSTGRES_PASSWORD}@db:5432/openzupu
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      CORS_ORIGINS: http://localhost:3000
+      DEMO_MODE: ${DEMO_MODE:-false}
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
     ports:
-      - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:3001/api
+      - "127.0.0.1:3000:3000"
     depends_on:
       - api
+volumes:
+  pgdata:

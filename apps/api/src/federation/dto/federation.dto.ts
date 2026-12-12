@@ -1,4 +1,5 @@
-import { IsString, IsUrl, IsOptional, IsNumber, IsNotEmpty } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsString, IsUrl, IsOptional, IsInt, Min, Max, IsNotEmpty } from 'class-validator';
 
 export class CreatePeerDto {
   @IsString()
@@ -37,7 +38,8 @@ export class FederatedSearchQueryDto {
   @IsOptional()
   sex?: string;
 
-  @IsNumber()
+  @Type(() => Number)
+  @IsInt()
   @IsOptional()
   birthYear?: number;
 
@@ -45,7 +47,8 @@ export class FederatedSearchQueryDto {
   @IsOptional()
   generationCharacter?: string;
 
-  @IsNumber()
+  @Type(() => Number)
+  @IsInt()
   @IsOptional()
   generationNumber?: number;
 
@@ -53,8 +56,11 @@ export class FederatedSearchQueryDto {
   @IsOptional()
   ancestralPlace?: string;
 
-  @IsNumber()
+  @Type(() => Number)
+  @IsInt()
   @IsOptional()
+  @Min(1)
+  @Max(50)
   take?: number;
 }
 

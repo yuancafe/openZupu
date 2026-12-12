@@ -13,6 +13,8 @@ import { ProjectService } from '../project/project.service';
 import { AuthGuard } from '@nestjs/passport';
 import type { Response } from 'express';
 
+type AuthenticatedRequest = { user: { userId: string; role: string } };
+
 @Controller('projects/:projectId/gedcom')
 export class GedcomController {
   constructor(
@@ -25,13 +27,14 @@ export class GedcomController {
   async importGedcom(
     @Param('projectId') projectId: string,
     @Body('data') data: string,
-    @Request() req: any,
+    @Request() req: AuthenticatedRequest,
   ) {
-    await this.projectService.checkProjectAccess(
-      projectId,
-      req.user.userId,
-      'EDITOR',
-    );
+    if (req.user.role !== 'ADMIN')
+      await this.projectService.checkProjectAccess(
+        projectId,
+        req.user.userId,
+        'EDITOR',
+      );
     return this.gedcomService.importGedcom(projectId, data);
   }
 
@@ -40,13 +43,14 @@ export class GedcomController {
   async exportGedcom(
     @Param('projectId') projectId: string,
     @Res() res: Response,
-    @Request() req: any,
+    @Request() req: AuthenticatedRequest,
   ) {
-    await this.projectService.checkProjectAccess(
-      projectId,
-      req.user.userId,
-      'VIEWER',
-    );
+    if (req.user.role !== 'ADMIN')
+      await this.projectService.checkProjectAccess(
+        projectId,
+        req.user.userId,
+        'VIEWER',
+      );
     const gedcom = await this.gedcomService.exportGedcom(projectId);
     res.setHeader('Content-Type', 'text/plain');
     res.setHeader('Content-Disposition', 'attachment; filename="export.ged"');

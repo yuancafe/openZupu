@@ -8,6 +8,7 @@ import {
   Param,
   Body,
   UseGuards,
+  Request,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ProjectMemberService } from './project-member.service';
@@ -27,8 +28,11 @@ export class ProjectMemberController {
   }
 
   @Get()
-  async findAll(@Param('projectId') projectId: string) {
-    return this.projectMemberService.findAll(projectId);
+  async findAll(
+    @Param('projectId') projectId: string,
+    @Request() req: { user: { userId: string; role: string } },
+  ) {
+    return this.projectMemberService.findAll(projectId, req.user);
   }
 
   @Patch(':memberId')

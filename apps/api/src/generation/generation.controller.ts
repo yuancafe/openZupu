@@ -9,8 +9,8 @@ import {
   Delete,
   UseGuards,
   Query,
-  Request,
 } from '@nestjs/common';
+import { ReplacePoemDto } from './dto/replace-poem.dto';
 import { GenerationService } from './generation.service';
 import { CreateGenerationDto } from './dto/create-generation.dto';
 import { UpdateGenerationDto } from './dto/update-generation.dto';
@@ -25,6 +25,11 @@ export class GenerationController {
   @Post()
   create(@Body() createDto: CreateGenerationDto) {
     return this.service.create(createDto);
+  }
+
+  @Post('replace-poem')
+  replacePoem(@Body() dto: ReplacePoemDto) {
+    return this.service.replacePoem(dto);
   }
 
   @Get()

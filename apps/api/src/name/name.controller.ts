@@ -28,8 +28,11 @@ export class NameController {
   }
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  findAll(
+    @Query('projectId') projectId?: string,
+    @Query('personId') personId?: string,
+  ) {
+    return this.service.findAll(projectId, personId);
   }
 
   @Get(':id')

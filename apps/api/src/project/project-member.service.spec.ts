@@ -182,6 +182,17 @@ describe('ProjectMemberService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('keeps the primary owner and last owner in the member list', async () => {
+      mockPrisma.projectMember.findUnique.mockResolvedValue({
+        id: 'm', userId: 'me', projectId: 'p', role: 'OWNER',
+      });
+      mockPrisma.projectMember.count.mockResolvedValue(1);
+      await expect(service.update('p', 'm', { role: 'VIEWER' })).rejects.toThrow(BadRequestException);
+      mockPrisma.projectMember.count.mockResolvedValue(2);
+      mockPrisma.project.findUnique.mockResolvedValueOnce({ ownerId: 'me' });
+      await expect(service.remove('p', 'm')).rejects.toThrow(BadRequestException);
+    });
+
     it('should update role successfully', async () => {
       mockPrisma.projectMember.findUnique.mockResolvedValue({
         id: 'm1',

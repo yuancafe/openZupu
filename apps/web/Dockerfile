@@ -7,7 +7,7 @@ FROM base AS builder
 WORKDIR /app
 COPY . .
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter web build
+RUN DOCKER_STANDALONE=1 API_URL=http://api:3001/api pnpm --filter web build
 
 FROM base AS runner
 WORKDIR /app

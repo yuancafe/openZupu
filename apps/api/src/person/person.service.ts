@@ -13,41 +13,16 @@ export class PersonService {
   }
 
   async findAll(projectId?: string, userId?: string, isSystemAdmin = false) {
-    if (isSystemAdmin) {
-      if (projectId) {
-        return this.prisma.person.findMany({ where: { projectId } });
-      }
-      return this.prisma.person.findMany();
-    }
-
-    const projectFilter = {
-      project: {
-        OR: [
-          { ownerId: userId },
-          { members: { some: { userId } } },
-        ],
-      },
-    };
-
-    if (projectId) {
-      return this.prisma.person.findMany({
-        where: {
-          projectId,
-          ...projectFilter,
-        },
-        include: {
-          nativePlace: true,
-          residencePlace: true,
-        },
-      });
-    }
-
+    const include = { nativePlace: true, residencePlace: true, ancestralPlace: true };
+    if (!isSystemAdmin && !userId) throw new ForbiddenException();
     return this.prisma.person.findMany({
-      where: projectFilter,
-      include: {
-        nativePlace: true,
-        residencePlace: true,
+      where: {
+        projectId,
+        project: isSystemAdmin ? undefined : {
+          OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+        },
       },
+      include,
     });
   }
 
@@ -62,19 +37,17 @@ export class PersonService {
     });
     if (!person) return null;
 
-    const occupations = await this.prisma.officeOccupation.findMany({ where: { personId: id } });
-    const statusRecords = await this.prisma.statusRecord.findMany({ where: { personId: id } });
-    const socialAssociationsFrom = await this.prisma.socialAssociation.findMany({ where: { fromId: id } });
-    const socialAssociationsTo = await this.prisma.socialAssociation.findMany({ where: { toId: id } });
-    const customFields = await this.prisma.customField.findMany({ where: { entityType: 'PERSON', entityId: id } });
+    const projectId = person.projectId;
+    const [occupations, statusRecords, socialAssociations, customFields] = await Promise.all([
+      this.prisma.officeOccupation.findMany({ where: { personId: id, projectId } }),
+      this.prisma.statusRecord.findMany({ where: { personId: id, projectId } }),
+      this.prisma.socialAssociation.findMany({
+        where: { projectId, OR: [{ fromId: id }, { toId: id }] },
+      }),
+      this.prisma.customField.findMany({ where: { entityType: 'PERSON', entityId: id } }),
+    ]);
 
-    return {
-      ...person,
-      occupations,
-      statusRecords,
-      socialAssociations: [...socialAssociationsFrom, ...socialAssociationsTo],
-      customFields,
-    };
+    return { ...person, occupations, statusRecords, socialAssociations, customFields };
   }
 
   async update(id: string, data: Prisma.PersonUncheckedUpdateInput) {

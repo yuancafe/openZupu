@@ -23,5 +23,5 @@ COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /app/apps/api/prisma-seed.cjs ./apps/api/prisma-seed.cjs
 
 EXPOSE 10000
-# Apply Prisma schema to the connected database on startup, then seed demo data if empty
-CMD sh -c "cd packages/database && ./node_modules/.bin/prisma db push --skip-generate --accept-data-loss && cd ../.. && node apps/api/prisma-seed.cjs && node apps/api/dist/main.js"
+COPY apps/api/start.sh ./apps/api/start.sh
+CMD ["sh", "apps/api/start.sh"]

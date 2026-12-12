@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsOptional } from 'class-validator';
+import { IsString, IsInt, Min, Matches, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateGenerationDto {
@@ -7,11 +7,13 @@ export class CreateGenerationDto {
   projectId: string;
 
   @ApiProperty({ required: true })
-  @IsNumber()
+  @IsInt()
+  @Min(1)
   generationNumber: number;
 
   @ApiProperty({ required: true })
   @IsString()
+  @Matches(/\S/)
   character: string;
 
   @ApiProperty({ required: false })

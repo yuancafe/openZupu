@@ -23,6 +23,18 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         });
         break;
       }
+      case 'P2003':
+      case 'P2034': {
+        response.status(HttpStatus.CONFLICT).json({
+          statusCode: HttpStatus.CONFLICT,
+          message:
+            exception.code === 'P2003'
+              ? 'Check linked records before changing or deleting this entry'
+              : 'Data changed concurrently. Please reload and try again.',
+          error: 'Conflict',
+        });
+        break;
+      }
       case 'P2025': {
         response.status(HttpStatus.NOT_FOUND).json({
           statusCode: HttpStatus.NOT_FOUND,

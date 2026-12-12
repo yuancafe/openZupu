@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import {
   Controller,
   Post,
@@ -6,7 +7,8 @@ import {
   ConflictException,
   Res,
   Request,
-  UseGuards,
+  Get,
+  ForbiddenException,
 } from '@nestjs/common';
 import * as express from 'express';
 import * as bcrypt from 'bcrypt';
@@ -24,6 +26,7 @@ export class AuthController {
   ) {}
 
   @Public()
+  @Throttle({ default: { limit: 12, ttl: 60000 } })
   @Post('login')
   async login(
     @Body() body: LoginDto,
@@ -42,6 +45,31 @@ export class AuthController {
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    return this.startSession(user, res);
+  }
+
+  @Public()
+  @Get('mode')
+  mode() {
+    return { demo: process.env.DEMO_MODE === 'true' };
+  }
+
+  @Public()
+  @Post('demo')
+  async demo(@Res({ passthrough: true }) res: express.Response) {
+    if (!this.mode().demo) throw new UnauthorizedException();
+    const user = await this.prisma.user.findUnique({
+      where: { username: 'guest' },
+      include: { memberships: { select: { role: true } } },
+    });
+    if (!user || user.role !== 'USER' || user.email !== 'guest@openzupu.demo' ||
+        user.memberships.some(m => m.role !== 'VIEWER')) {
+      throw new UnauthorizedException();
+    }
+    return this.startSession(user, res);
+  }
+
+  private async startSession(user: { id: string; username: string; role: string }, res: express.Response) {
     const tokens = await this.authService.login(user);
 
     // Set HTTP-only cookies
@@ -55,12 +83,17 @@ export class AuthController {
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
-    return tokens;
+    res.setHeader?.('Cache-Control', 'no-store');
+    return res.req?.headers['x-openzupu-session'] === 'cookie'
+      ? { user: tokens.user }
+      : tokens;
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('register')
   async register(@Body() body: RegisterDto) {
+    if (this.mode().demo) throw new ForbiddenException('Registration disabled on the demo');
     const { username, email, password } = body;
 
     const existing = await this.prisma.user.findUnique({
@@ -107,7 +140,10 @@ export class AuthController {
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
-    return tokens;
+    res.setHeader?.('Cache-Control', 'no-store');
+    return res.req?.headers['x-openzupu-session'] === 'cookie'
+      ? { user: tokens.user }
+      : tokens;
   }
 
   @Public()

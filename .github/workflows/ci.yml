@@ -10,23 +10,34 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: openzupu_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 4s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/openzupu_test
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v3
-        with:
-          version: 9
+        uses: pnpm/action-setup@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'pnpm'
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
         run: pnpm --filter @openzupu/database db:generate
@@ -38,4 +49,12 @@ jobs:
         run: pnpm build
 
       - name: Run API Tests
-        run: cd apps/api && pnpm test
+        run: pnpm --filter api test --runInBand
+
+      - name: Lint Web
+        run: pnpm --filter web lint
+
+      - name: Test API against disposable PostgreSQL
+        run: |
+          pnpm --filter @openzupu/database db:push
+          pnpm --filter api test:e2e --runInBand

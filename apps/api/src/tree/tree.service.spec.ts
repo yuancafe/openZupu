@@ -1,60 +1,26 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { TreeService } from './tree.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 describe('TreeService', () => {
-  let service: TreeService;
-  let mockPrisma: any;
-
-  beforeEach(async () => {
-    mockPrisma = {
-      person: {
-        findUnique: jest.fn().mockImplementation(({ where }) => {
-          if (where.id === 'root-1') {
-            return Promise.resolve({
-              id: 'root-1',
-              givenName: 'John',
-              surname: 'Doe',
-            });
-          }
-          if (where.id === 'child-1') {
-            return Promise.resolve({
-              id: 'child-1',
-              givenName: 'Jimmy',
-              surname: 'Doe',
-            });
-          }
-          return Promise.resolve(null);
-        }),
-        findMany: jest.fn().mockResolvedValue([
-          { id: 'root-1', givenName: 'John', surname: 'Doe' },
-          { id: 'child-1', givenName: 'Jimmy', surname: 'Doe' },
-        ]),
+  const mockPrisma = {
+    person: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 'root-1', givenName: 'John', surname: 'Doe' },
+        { id: 'child-1', givenName: 'Jimmy', surname: 'Doe' },
+      ]),
+    },
+    kinshipRelation: { findMany: jest.fn() },
+  };
+  const service = new TreeService(mockPrisma as unknown as PrismaService);
+  beforeEach(() => {
+    mockPrisma.kinshipRelation.findMany.mockResolvedValue([
+      {
+        fromPersonId: 'root-1',
+        toPersonId: 'child-1',
+        relationType: 'BIOLOGICAL_FATHER_OF',
       },
-      kinshipRelation: {
-        findMany: jest.fn().mockResolvedValue([
-          {
-            fromPersonId: 'root-1',
-            toPersonId: 'child-1',
-            relationType: 'BIOLOGICAL_FATHER_OF',
-          },
-        ]),
-      },
-    };
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        TreeService,
-        {
-          provide: PrismaService,
-          useValue: mockPrisma,
-        },
-      ],
-    }).compile();
-
-    service = module.get<TreeService>(TreeService);
+    ]);
   });
-
   it('should be defined', () => {
     expect(service).toBeDefined();
   });
@@ -67,5 +33,40 @@ describe('TreeService', () => {
     expect(result.root.children).toHaveLength(1);
     expect(result.root.children[0].id).toBe('child-1');
     expect(result.root.children[0].children).toHaveLength(0);
+  });
+
+  it('deduplicates legacy inverse links and stops a pre-existing cycle', async () => {
+    mockPrisma.kinshipRelation.findMany.mockResolvedValue([
+      {
+        fromPersonId: 'child-1',
+        toPersonId: 'root-1',
+        relationType: 'BIOLOGICAL_CHILD_OF',
+      },
+      {
+        fromPersonId: 'root-1',
+        toPersonId: 'child-1',
+        relationType: 'BIOLOGICAL_MOTHER_OF',
+      },
+      {
+        fromPersonId: 'child-1',
+        toPersonId: 'root-1',
+        relationType: 'ADOPTIVE_FATHER_OF',
+      },
+    ]);
+    const result = await service.getTraditionalTree('p', 'root-1', 5);
+    expect(result.root.children).toHaveLength(1);
+    expect(result.root.children[0].children).toEqual([]);
+    expect(
+      (await service.getTraditionalTree('p', 'root-1', 1)).root.children,
+    ).toEqual([]);
+  });
+
+  it('rejects invalid depth and unknown roots', async () => {
+    await expect(
+      service.getTraditionalTree('p', 'root-1', NaN),
+    ).rejects.toThrow('Depth');
+    await expect(service.getTraditionalTree('p', 'missing')).rejects.toThrow(
+      'Root',
+    );
   });
 });

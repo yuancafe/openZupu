@@ -6,6 +6,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 @Module({
   imports: [PrismaModule],
   providers: [KinshipRelationService],
+  exports: [KinshipRelationService],
   controllers: [KinshipRelationController],
 })
 export class KinshipRelationModule {}

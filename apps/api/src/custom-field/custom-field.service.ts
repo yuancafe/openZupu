@@ -1,3 +1,4 @@
+import { projectSubjects } from '../project/project-subjects';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@openzupu/database';
@@ -10,8 +11,18 @@ export class CustomFieldService {
     return this.prisma.customField.create({ data });
   }
 
-  async findAll() {
-    return this.prisma.customField.findMany();
+  async findAll(entityType?: string, entityId?: string, projectId?: string) {
+    const where: Prisma.CustomFieldWhereInput = { entityId };
+    if (entityType)
+      where.entityType = { equals: entityType, mode: 'insensitive' };
+    if (projectId) {
+      const subjects = await projectSubjects(this.prisma, projectId);
+      where.OR = subjects.map(({ type, ids }) => ({
+        entityType: { equals: type, mode: 'insensitive' },
+        entityId: { in: ids },
+      }));
+    }
+    return this.prisma.customField.findMany({ where });
   }
 
   async findOne(id: string) {

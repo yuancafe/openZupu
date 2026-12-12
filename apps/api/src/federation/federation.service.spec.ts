@@ -73,6 +73,11 @@ describe('FederationService', () => {
 
       const results = await service.searchCandidates(query);
 
+      expect(mockPrisma.person.findMany.mock.calls[0][0].where).toMatchObject({
+        projectId: 'project-123',
+        isLiving: false,
+        privacyLevel: { equals: 'Public', mode: 'insensitive' },
+      });
       expect(results).toHaveLength(1);
       expect(results[0].person.id).toBe('1');
       // Score calculation:
@@ -125,9 +130,19 @@ describe('FederationService', () => {
       global.fetch = originalFetch;
     });
 
+    it.each([
+      { isLiving: true, privacyLevel: 'Public' },
+      { isLiving: false, privacyLevel: 'Private' },
+    ])('never forwards living or private records to peers', async (person) => {
+      mockPrisma.person.findUnique.mockResolvedValue(person);
+      await expect(service.crossCheckPerson('local')).rejects.toThrow('Only public records');
+      expect(mockPrisma.federationPeer.findMany).not.toHaveBeenCalled();
+    });
+
     it('should query all registered peers in parallel and aggregate candidates', async () => {
       const mockLocalPerson = {
         id: 'local-123',
+        privacyLevel: 'Public',
         surname: 'Zhang',
         givenName: 'San',
         sex: 'Male',

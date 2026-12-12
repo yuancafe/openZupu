@@ -59,6 +59,14 @@ describe('JwtStrategy', () => {
   });
 
   describe('validate()', () => {
+    it('rejects both old and newly issued refresh payloads', async () => {
+      process.env.NODE_ENV = 'test';
+      const { JwtStrategy } = require('./jwt.strategy');
+      const strategy = new JwtStrategy();
+      await expect(strategy.validate({ sub: 'u1' })).rejects.toThrow('Expected an access token');
+      await expect(strategy.validate({ sub: 'u1', tokenUse: 'refresh' })).rejects.toThrow('Expected an access token');
+    });
+
     it('should map JWT payload to user object', async () => {
       process.env.JWT_SECRET = 'dev-secret';
       // eslint-disable-next-line @typescript-eslint/no-require-imports

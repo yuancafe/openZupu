@@ -28,8 +28,12 @@ export class CustomFieldController {
   }
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  findAll(
+    @Query('entityType') entityType?: string,
+    @Query('entityId') entityId?: string,
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.service.findAll(entityType, entityId, projectId);
   }
 
   @Get(':id')

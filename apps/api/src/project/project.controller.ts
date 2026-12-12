@@ -19,11 +19,10 @@ import { ProjectService } from './project.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 
-import { ProjectAccessGuard } from './guards/project-access.guard';
 
 @Controller('projects')
 @ApiTags('Project')
-@UseGuards(AuthGuard('jwt'), ProjectAccessGuard)
+@UseGuards(AuthGuard('jwt'))
 export class ProjectController {
   constructor(private readonly projectService: ProjectService) {}
 

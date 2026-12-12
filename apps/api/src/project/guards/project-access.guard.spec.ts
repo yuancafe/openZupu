@@ -180,6 +180,7 @@ describe('ProjectAccessGuard', () => {
       expect(await guard.canActivate(ctx)).toBe(true);
       expect(mockPrisma.person.findUnique).toHaveBeenCalledWith({
         where: { id: 'p-1' },
+        select: { projectId: true },
       });
       expect(mockProjectService.checkProjectAccess).toHaveBeenCalledWith(
         'proj-resolved',
@@ -561,6 +562,93 @@ describe('ProjectAccessGuard', () => {
       // person not found => resolveProjectId returns null
       mockPrisma.person.findUnique.mockResolvedValue(null);
       await expect(guard.canActivate(ctx)).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('resource boundaries', () => {
+    const request = (resource: string, extra: Record<string, unknown> = {}) => guard.canActivate(createMockContext({
+      path: '/api/' + resource, params: {}, method: 'GET', query: {},
+      user: { userId: 'editor', role: 'USER' }, ...extra,
+    }));
+
+    it('handles a bodyless GET and resolves a relationship list from its person', async () => {
+      mockPrisma.person.findUnique.mockResolvedValue({ projectId: 'book' });
+      await request('kinship-relation', { query: { personId: 'a' } });
+      expect(mockProjectService.checkProjectAccess).toHaveBeenCalledWith('book', 'editor', 'VIEWER');
+    });
+
+    it('never substitutes a body for a missing project filter on a list', async () => {
+      await expect(request('branches', { body: { projectId: 'book' } })).rejects.toThrow(BadRequestException);
+    });
+
+    it.each(['GET', 'PATCH', 'DELETE'])('rejects mismatched project on %s of an existing record', async (method) => {
+      mockPrisma.person.findUnique.mockResolvedValue({ projectId: 'original' });
+      await expect(request('persons/a', {
+        params: { id: 'a' }, method,
+        ...(method === 'GET' ? { query: { projectId: 'other' } } : { body: { projectId: 'other' } }),
+      })).rejects.toThrow(BadRequestException);
+    });
+
+    it('validates project references on nested claim creation', async () => {
+      mockPrisma.person.findUnique.mockResolvedValue({ projectId: 'book' });
+      mockPrisma.source.findUnique.mockResolvedValue({ projectId: 'different' });
+      await expect(request('claims', {
+        method: 'POST', body: { subjectType: 'PERSON', subjectId: 'a', sourceId: 's' },
+      })).rejects.toThrow(BadRequestException);
+    });
+
+    it('accepts uppercase citation subjects and custom fields without an extra project parameter', async () => {
+      mockPrisma.person.findUnique.mockResolvedValue({ projectId: 'book' });
+      await request('claims', { query: { subjectType: 'PERSON', subjectId: 'a' } });
+      await request('custom-fields', { method: 'POST', body: { entityType: 'PERSON', entityId: 'a' } });
+      expect(mockProjectService.checkProjectAccess).toHaveBeenNthCalledWith(1, 'book', 'editor', 'VIEWER');
+      expect(mockProjectService.checkProjectAccess).toHaveBeenNthCalledWith(2, 'book', 'editor', 'EDITOR');
+    });
+
+    it('checks the stored claim before allowing a subject change', async () => {
+      mockPrisma.claim.findUnique.mockResolvedValue({ subjectType: 'PERSON', subjectId: 'old' });
+      mockPrisma.person.findUnique.mockResolvedValueOnce({ projectId: 'book' }).mockResolvedValueOnce({ projectId: 'elsewhere' });
+      await expect(request('claims/a', {
+        params: { id: 'a' }, method: 'PATCH', body: { subjectType: 'PERSON', subjectId: 'new' },
+      })).rejects.toThrow(BadRequestException);
+    });
+
+    it.each(['users','revisions','federation/peers'])('keeps %s separate from project permissions', async (resource) => {
+      expect(await request(resource, { query: { projectId: 'book' } })).toBe(false);
+    });
+
+    it('allows dictionary reads and editorial contributions but protects global updates', async () => {
+      expect(await request('places')).toBe(true);
+      expect(await request('places', { method: 'POST', query: { projectId: 'book' } })).toBe(true);
+      expect(mockProjectService.checkProjectAccess).toHaveBeenCalledWith('book', 'editor', 'EDITOR');
+      expect(await request('places/a', { method: 'DELETE', params: { id: 'a' } })).toBe(false);
+    });
+  });
+
+  describe('public demo guest', () => {
+    const original = process.env.DEMO_MODE;
+    afterEach(() => {
+      if (original === undefined) delete process.env.DEMO_MODE;
+      else process.env.DEMO_MODE = original;
+    });
+    const asUser = (path: string, username = 'guest', tool?: string) =>
+      guard.canActivate(createMockContext({
+        path, params: {}, method: 'POST', body: { name: tool },
+        user: { userId: 'u', username, role: 'USER' },
+      }));
+
+    it('keeps the public guest read-only including personal projects and MCP writes', async () => {
+      process.env.DEMO_MODE = 'true';
+      expect(await asUser('/api/projects')).toBe(false);
+      expect(await asUser('/api/mcp/call', 'guest', 'create_person')).toBe(false);
+      expect(await asUser('/api/mcp/call', 'guest', 'list_projects')).toBe(true);
+      expect(await asUser('/api/auth/logout')).toBe(true);
+      expect(await asUser('/api/projects', 'curator')).toBe(true);
+    });
+
+    it('does not reserve the username guest on private deployments', async () => {
+      process.env.DEMO_MODE = 'false';
+      expect(await asUser('/api/projects')).toBe(true);
     });
   });
 

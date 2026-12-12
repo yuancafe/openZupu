@@ -74,7 +74,7 @@ describe('AuthController', () => {
         password: 'password123',
       }, mockRes);
 
-      expect(result.access_token).toBe('mock-token');
+      expect(result).toMatchObject({ access_token: 'mock-token' });
       expect(result.user).toEqual(mockUser);
       expect(mockRes.cookie).toHaveBeenCalledTimes(2);
       expect(bcrypt.compare).toHaveBeenCalledWith(
@@ -210,7 +210,7 @@ describe('AuthController', () => {
       } as any;
 
       const result = await controller.refresh(mockReq, mockRes);
-      expect(result.access_token).toBe('new-mock-token');
+      expect(result).toMatchObject({ access_token: 'new-mock-token' });
       expect(mockRes.cookie).toHaveBeenCalledTimes(2);
     });
 
@@ -225,6 +225,33 @@ describe('AuthController', () => {
       } as any;
 
       await expect(controller.refresh(mockReq, mockRes)).rejects.toThrow(UnauthorizedException);
+    });
+  });
+
+  describe('guest preview', () => {
+    const previous = process.env.DEMO_MODE;
+    afterEach(() => {
+      if (previous === undefined) delete process.env.DEMO_MODE;
+      else process.env.DEMO_MODE = previous;
+    });
+
+    it('requires explicit demo mode', async () => {
+      delete process.env.DEMO_MODE;
+      await expect(controller.demo({} as any)).rejects.toThrow(UnauthorizedException);
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('only issues preview cookies to the read-only demo user', async () => {
+      process.env.DEMO_MODE = 'true';
+      const guest = { id:'guest', username:'guest', email:'guest@openzupu.demo', role:'USER' };
+      const lookup = prisma.user.findUnique as jest.Mock;
+      lookup.mockResolvedValueOnce({ ...guest, memberships: [{ role:'EDITOR' }] });
+      await expect(controller.demo({} as any)).rejects.toThrow(UnauthorizedException);
+      lookup.mockResolvedValueOnce({ ...guest, memberships: [{ role:'VIEWER' }] });
+      const response = { cookie:jest.fn(), req:{ headers:{ 'x-openzupu-session':'cookie' } } };
+      const result = await controller.demo(response as any);
+      expect(Object.keys(result)).toEqual(['user']);
+      expect(response.cookie).toHaveBeenCalledTimes(2);
     });
   });
 

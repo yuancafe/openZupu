@@ -15,7 +15,7 @@ describe('AuthService', () => {
       refreshToken: {
         create: jest.fn().mockResolvedValue({ id: 'rt-1' }),
         findUnique: jest.fn(),
-        delete: jest.fn().mockResolvedValue({ id: 'rt-1' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
@@ -52,6 +52,14 @@ describe('AuthService', () => {
     });
   });
 
+  it('gives simultaneous logins separate refresh identities', async () => {
+    const user = { id: 'u1', username: 'A', role: 'USER' };
+    await Promise.all([service.login(user), service.login(user)]);
+    const calls = (jwtService.sign as jest.Mock).mock.calls;
+    expect(calls[1][1].jwtid).toBeTruthy();
+    expect(calls[1][1].jwtid).not.toEqual(calls[3][1].jwtid);
+  });
+
   describe('refresh', () => {
     it('should rotate token and return new credentials when valid', async () => {
       const tokenStr = 'valid-refresh-token';
@@ -71,10 +79,21 @@ describe('AuthService', () => {
 
       expect(result.access_token).toBe('mock-jwt-token');
       expect(result.refresh_token).toBe('mock-jwt-token');
-      expect(mockPrisma.refreshToken.delete).toHaveBeenCalledWith({
-        where: { id: 'rt-123' },
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { id: 'rt-123', token: tokenStr, expiresAt: { gt: expect.any(Date) } },
+        data: { token: result.refresh_token, expiresAt: expect.any(Date) },
       });
-      expect(mockPrisma.refreshToken.create).toHaveBeenCalled();
+      expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('does not issue two sessions when another request already rotated the token', async () => {
+      jest.spyOn(jwtService, 'verify').mockReturnValue({ sub: 'u1', tokenUse: 'refresh' });
+      mockPrisma.refreshToken.findUnique.mockResolvedValue({
+        id: 'r1', userId: 'u1', user: { id: 'u1', username: 'A', role: 'USER' },
+        expiresAt: new Date(Date.now() + 60000),
+      });
+      mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.refresh('old')).rejects.toThrow(UnauthorizedException);
     });
 
     it('should throw UnauthorizedException when JWT is invalid', async () => {
@@ -111,8 +130,8 @@ describe('AuthService', () => {
       await expect(service.refresh('expired-token')).rejects.toThrow(
         UnauthorizedException,
       );
-      expect(mockPrisma.refreshToken.delete).toHaveBeenCalledWith({
-        where: { id: 'rt-123' },
+      expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({
+        where: { token: 'expired-token' },
       });
     });
   });

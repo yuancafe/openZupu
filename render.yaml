@@ -9,15 +9,16 @@
 #   2. NestJS API web service (free tier with auto-sleep)
 
 databases:
-  - name: openzupu-db
-    databaseName: openzupu
-    user: openzupu
+  - name: openzupu-demo-db
+    region: oregon
+    postgresMajorVersion: "16"
     plan: free
     ipAllowList: []  # only allow internal Render services
 
 services:
   - type: web
     name: openzupu-api
+    region: oregon
     runtime: docker
     plan: free
     dockerfilePath: ./apps/api/Dockerfile
@@ -25,12 +26,14 @@ services:
     healthCheckPath: /api
     autoDeploy: true
     envVars:
-      - key: DATABASE_URL
+      - key: DEMO_DATABASE_URL
         fromDatabase:
-          name: openzupu-db
+          name: openzupu-demo-db
           property: connectionString
       - key: JWT_SECRET
         generateValue: true
+      - key: DEMO_MODE
+        value: "true"
       - key: NODE_ENV
         value: production
       - key: CORS_ORIGINS

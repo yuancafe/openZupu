@@ -1,6 +1,7 @@
 /* eslint-disable */
 import {
   Injectable,
+  ConflictException,
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
@@ -66,16 +67,17 @@ export class ProjectService {
   }
 
   async findAll(userId: string, isSystemAdmin = false) {
-    if (isSystemAdmin) {
-      return this.prisma.project.findMany();
-    }
     return this.prisma.project.findMany({
-      where: {
+      where: isSystemAdmin ? undefined : {
         OR: [
           { ownerId: userId },
           { members: { some: { userId } } },
         ],
       },
+      include: {
+        _count: { select: { persons: true, sources: true, kinshipRelations: true } },
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     });
   }
 
@@ -104,8 +106,25 @@ export class ProjectService {
     if (userId && !isSystemAdmin) {
       await this.checkProjectAccess(id, userId, 'OWNER');
     }
-    return this.prisma.project.delete({
-      where: { id },
-    });
+    // Every new project owns a membership row. Drop memberships only when
+    // the entire removal can commit; never cascade-delete genealogy records.
+    return this.prisma.$transaction(async (tx) => {
+      const where = { projectId: id };
+      const counts = await Promise.all([
+        tx.institution.count({ where }),
+        tx.institutionRelation.count({ where }),
+        tx.socialAssociation.count({ where }),
+        tx.officeOccupation.count({ where }),
+        tx.statusRecord.count({ where }),
+        tx.oCRTask.count({ where }),
+      ]);
+      if (counts.some((count) => count > 0)) {
+        throw new ConflictException('Only empty projects can be deleted');
+      }
+      await tx.projectMember.deleteMany({ where });
+      // FK constraints still protect persons, relations, events, sources,
+      // branches and generations. A failed delete rolls back memberships.
+      return tx.project.delete({ where: { id } });
+    }, { isolationLevel: 'Serializable' });
   }
 }

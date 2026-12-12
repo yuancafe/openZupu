@@ -1,10 +1,28 @@
-import { IsString, IsOptional, IsBoolean, MaxLength, Matches, IsNumber } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsBoolean,
+  MaxLength,
+  Matches,
+  IsInt,
+  IsIn,
+} from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreatePersonDto {
   @ApiProperty()
   @IsString()
   projectId: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @ApiProperty({ required: false, enum: ['Private', 'Public'] })
+  @IsOptional()
+  @IsIn(['Private', 'Public'])
+  privacyLevel?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()
@@ -25,14 +43,18 @@ export class CreatePersonDto {
   @IsOptional()
   @IsString()
   @MaxLength(50)
-  @Matches(/^[A-Za-z0-9\s\-\.\,\/]*$/, { message: 'Date contains invalid characters' })
+  @Matches(/^[\p{Script=Han}〇A-Za-z0-9 \-.,/()（）约至？?～~—]*$/u, {
+    message: 'Date contains invalid characters',
+  })
   birthDate?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
   @MaxLength(50)
-  @Matches(/^[A-Za-z0-9\s\-\.\,\/]*$/, { message: 'Date contains invalid characters' })
+  @Matches(/^[\p{Script=Han}〇A-Za-z0-9 \-.,/()（）约至？?～~—]*$/u, {
+    message: 'Date contains invalid characters',
+  })
   deathDate?: string;
 
   @ApiProperty({ required: false })
@@ -117,7 +139,7 @@ export class CreatePersonDto {
 
   @ApiProperty({ required: false })
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   generationNumber?: number;
 
   @ApiProperty({ required: false })

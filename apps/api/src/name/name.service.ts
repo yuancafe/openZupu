@@ -10,8 +10,10 @@ export class NameService {
     return this.prisma.name.create({ data });
   }
 
-  async findAll() {
-    return this.prisma.name.findMany();
+  async findAll(projectId?: string, personId?: string) {
+    return this.prisma.name.findMany({
+      where: { personId, person: projectId ? { projectId } : undefined },
+    });
   }
 
   async findOne(id: string) {

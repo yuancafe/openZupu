@@ -12,12 +12,17 @@ import {
   LinkFederatedDto,
 } from './dto/federation.dto';
 
+const peerFields = {
+  id: true, name: true, url: true, notes: true, remoteProjectId: true,
+  createdAt: true, updatedAt: true,
+} as const;
+
 @Injectable()
 export class FederationService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getPeers() {
-    return this.prisma.federationPeer.findMany();
+    return this.prisma.federationPeer.findMany({ select: peerFields });
   }
 
   async addPeer(dto: CreatePeerDto) {
@@ -26,7 +31,7 @@ export class FederationService {
     // Validate HTTPS protocol & SSRF prevention
     try {
       const parsed = new URL(cleanUrl);
-      if (parsed.protocol !== 'https:') {
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
         throw new BadRequestException('Only HTTPS URLs are allowed');
       }
 
@@ -63,6 +68,7 @@ export class FederationService {
 
     return this.prisma.federationPeer.upsert({
       where: { url: cleanUrl },
+      select: peerFields,
       update: { name: dto.name, notes: dto.notes, apiKey: dto.apiKey, remoteProjectId: dto.remoteProjectId },
       create: { name: dto.name, url: cleanUrl, notes: dto.notes, apiKey: dto.apiKey, remoteProjectId: dto.remoteProjectId },
     });
@@ -108,7 +114,7 @@ export class FederationService {
     }
 
     // 2. Performance: require at least surname or givenName to restrict scanning
-    if (!query.surname && !query.givenName) {
+    if (!query.surname?.trim() && !query.givenName?.trim()) {
       throw new BadRequestException('At least surname or givenName must be provided to search candidates');
     }
 
@@ -119,6 +125,7 @@ export class FederationService {
     const whereClause: any = {
       projectId: query.projectId,
       isLiving: false,
+      privacyLevel: { equals: 'Public', mode: 'insensitive' },
     };
     if (query.surname) {
       whereClause.surname = { contains: query.surname.trim(), mode: 'insensitive' };
@@ -133,8 +140,10 @@ export class FederationService {
     const candidates = await this.prisma.person.findMany({
       where: whereClause,
       take: takeLimit,
-      include: {
-        ancestralPlace: true,
+      select: {
+        id: true, surname: true, givenName: true, birthDate: true, deathDate: true,
+        sex: true, generationCharacter: true, generationNumber: true,
+        ancestralPlace: { select: { name: true } },
       },
     });
 
@@ -238,6 +247,9 @@ export class FederationService {
       throw new NotFoundException('Person not found');
     }
 
+    if (person.isLiving || person.privacyLevel?.toLowerCase() !== 'public') {
+      throw new ForbiddenException('Only public records of deceased people may be shared');
+    }
     const peers = await this.prisma.federationPeer.findMany({ take: 10 });
     if (peers.length === 0) {
       return [];
@@ -280,32 +292,14 @@ export class FederationService {
           peerSearchParams.append('projectId', peer.remoteProjectId);
         }
 
-        const fetchWithRetry = async (url: string, retries = 2, delay = 500): Promise<Response> => {
-          try {
-            const res = await fetch(url, { headers });
-            if (res.ok) return res;
-            if (retries > 0) {
-              await new Promise((resolve) => setTimeout(resolve, delay));
-              return fetchWithRetry(url, retries - 1, delay * 2);
-            }
-            return res;
-          } catch (err) {
-            if (retries > 0) {
-              await new Promise((resolve) => setTimeout(resolve, delay));
-              return fetchWithRetry(url, retries - 1, delay * 2);
-            }
-            throw err;
-          }
-        };
-
         const targetUrl = `${peer.url}/api/federation/search?${peerSearchParams.toString()}`;
-
-        const response = await Promise.race([
-          fetchWithRetry(targetUrl),
-          new Promise<Response>((_, reject) =>
-            setTimeout(() => reject(new Error('Timeout')), 3000),
-          ),
-        ]);
+        // Cancel the actual request (including its body); do not follow redirects
+        // with a person's search fields or keep retries running after timeout.
+        const response = await fetch(targetUrl, {
+          headers,
+          redirect: 'error',
+          signal: AbortSignal.timeout(3000),
+        });
 
         if (!response.ok) {
           return {
@@ -315,15 +309,13 @@ export class FederationService {
           };
         }
 
-        let data = (await response.json()) as any[];
-        if (Array.isArray(data)) {
-          data = data.slice(0, 50);
-        }
+        const data = await response.json();
+        if (!Array.isArray(data)) throw new Error('Unexpected search response');
         return {
           peer: peer.name,
           peerId: peer.id,
           peerUrl: peer.url,
-          candidates: data || [],
+          candidates: data.slice(0, 50),
         };
       } catch (err) {
         return {

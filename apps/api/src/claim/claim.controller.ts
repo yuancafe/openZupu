@@ -31,8 +31,9 @@ export class ClaimController {
   findAll(
     @Query('subjectType') subjectType?: string,
     @Query('subjectId') subjectId?: string,
+    @Query('projectId') projectId?: string,
   ) {
-    return this.service.findAll(subjectType, subjectId);
+    return this.service.findAll(subjectType, subjectId, projectId);
   }
 
   @Get(':id')

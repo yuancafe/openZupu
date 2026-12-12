@@ -1,113 +1,76 @@
-const getApiUrl = () => {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (apiUrl) {
-    return apiUrl.replace(/\/$/, '');
-  }
+export type User = { id: string; username: string; role: string };
+type ApiFetchOptions = RequestInit & { skipAuthRedirect?: boolean };
 
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('NEXT_PUBLIC_API_URL must be set in production');
-  }
-
-  return 'http://localhost:3001/api';
-};
-
-type ApiFetchOptions = RequestInit & {
-  skipAuthRedirect?: boolean;
-};
-
-export const setAuthSession = (data: any) => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  if (data?.access_token) {
-    localStorage.setItem('access_token', data.access_token);
-  }
-  if (data?.refresh_token) {
-    localStorage.setItem('refresh_token', data.refresh_token);
-  }
-  if (data?.user) {
-    localStorage.setItem('user', JSON.stringify(data.user));
-  }
-  window.dispatchEvent(new Event('openzupu-auth-change'));
-};
-
-export const clearAuthSession = () => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('refresh_token');
-  localStorage.removeItem('user');
-  window.dispatchEvent(new Event('openzupu-auth-change'));
-};
-
-const authHeader = () => {
-  if (typeof window === 'undefined') {
+export function readUser(): User | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const u = JSON.parse(localStorage.getItem("user") ?? "null");
+    return u && typeof u.id === "string" && typeof u.username === "string" && typeof u.role === "string"
+      ? { id: u.id, username: u.username, role: u.role } : null;
+  } catch {
     return null;
   }
+}
 
-  const token = localStorage.getItem('access_token');
-  return token ? `Bearer ${token}` : null;
-};
+let sessionVersion = 0;
+export function setAuthSession(data: { user: User | null }) {
+  sessionVersion++;
+  // Remove tokens saved by older builds. Only the display identity is persisted.
+  localStorage.removeItem("access_token");
+  localStorage.removeItem("refresh_token");
+  localStorage.removeItem("active_project_name");
+  if (data.user) {
+    const { id, username, role } = data.user;
+    localStorage.setItem("user", JSON.stringify({ id, username, role }));
+  } else {
+    localStorage.removeItem("user");
+  }
+  window.dispatchEvent(new Event("openzupu-auth-change"));
+}
 
-export const apiFetch = async (path: string, options: ApiFetchOptions = {}) => {
-  const { skipAuthRedirect, ...fetchOptions } = options;
-  const headers = new Headers(fetchOptions.headers);
-  if (!headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
+export const clearAuthSession = () => setAuthSession({ user: null });
+
+function request(path: string, options: RequestInit) {
+  const headers = new Headers(options.headers);
+  headers.set("X-OpenZupu-Session", "cookie");
+  if (typeof options.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
   }
-  const token = authHeader();
-  if (token) {
-    headers.set('Authorization', token);
-  }
-  
-  let res = await fetch(`${getApiUrl()}${path}`, {
-    credentials: 'include',
-    ...fetchOptions,
-    headers,
-  });
-  
-  if (
-    res.status === 401 &&
-    typeof window !== 'undefined' &&
-    path !== '/auth/login' &&
-    path !== '/auth/refresh'
-  ) {
-    // Attempt silent refresh using HttpOnly refresh token
-    try {
-      const refreshRes = await fetch(`${getApiUrl()}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (refreshRes.ok) {
-        setAuthSession(await refreshRes.json());
-        // Retry original request on successful token rotation
-        res = await fetch(`${getApiUrl()}${path}`, {
-          credentials: 'include',
-          ...fetchOptions,
-          headers: (() => {
-            const retryHeaders = new Headers(headers);
-            const retryToken = authHeader();
-            if (retryToken) {
-              retryHeaders.set('Authorization', retryToken);
-            }
-            return retryHeaders;
-          })(),
-        });
-      } else {
-        clearAuthSession();
-        if (!skipAuthRedirect) {
-          window.location.href = '/login';
-        }
-      }
-    } catch (err) {
+  return fetch("/backend" + path, { ...options, credentials: "same-origin", cache: "no-store", headers });
+}
+
+let refreshing: Promise<boolean> | undefined;
+async function refresh() {
+  const response = await request("/auth/refresh", { method: "POST" });
+  if (response.status === 401) return false;
+  if (!response.ok) throw new Error("Refresh unavailable");
+  setAuthSession(await response.json());
+  return true;
+}
+
+export async function apiFetch(path: string, options: ApiFetchOptions = {}) {
+  const { skipAuthRedirect, ...init } = options;
+  const version = sessionVersion;
+  let response = await request(path, init);
+  if (response.status !== 401 || path.startsWith("/auth/")) return response;
+
+  if (version === sessionVersion) {
+    refreshing ??= refresh().finally(() => { refreshing = undefined; });
+    if (!await refreshing) {
       clearAuthSession();
-      if (!skipAuthRedirect) {
-        window.location.href = '/login';
-      }
+      if (!skipAuthRedirect) location.replace("/login");
+      return response;
     }
   }
-  return res;
-};
+  if (readUser()) response = await request(path, init);
+  if (response.status === 401 && !skipAuthRedirect) location.replace("/login");
+  return response;
+}
+
+export async function signOut() {
+  await refreshing?.catch(() => {});
+  const res = await request("/auth/logout", { method: "POST" });
+  if (!res.ok) throw new Error("Sign out failed");
+  clearAuthSession();
+  location.replace("/login");
+}

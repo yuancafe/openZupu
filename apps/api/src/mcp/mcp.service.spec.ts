@@ -2,6 +2,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { McpService } from './mcp.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { KinshipRelationService } from '../kinship-relation/kinship-relation.service';
 import { ProjectService } from '../project/project.service';
 
 describe('McpService', () => {
@@ -35,6 +36,7 @@ describe('McpService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         McpService,
+        { provide: KinshipRelationService, useValue: mockPrisma.kinshipRelation },
         {
           provide: PrismaService,
           useValue: mockPrisma,
@@ -108,7 +110,11 @@ describe('McpService', () => {
         mockUser.isAdmin,
       );
 
-      expect(mockPrisma.person.findUnique).toHaveBeenCalled();
+      const read = mockPrisma.person.findUnique.mock.calls[0][0];
+      expect(read.where.project.OR[0]).toEqual({ ownerId: mockUser.userId });
+      expect(read.select.relationsAsTo.where.fromPerson).toEqual({ project: read.where.project, isLiving: false });
+      expect(read.select.relationsAsFrom.where.toPerson).toEqual({ project: read.where.project, isLiving: false });
+      expect(read.select).not.toHaveProperty('dnaMarkers');
       expect(mockProjectService.checkProjectAccess).toHaveBeenCalledWith('project-1', mockUser.userId, 'VIEWER');
       expect(res.content[0].text).toContain('Zhang');
     });
@@ -153,8 +159,8 @@ describe('McpService', () => {
       );
 
       expect(mockProjectService.checkProjectAccess).toHaveBeenCalledWith('project-1', mockUser.userId, 'EDITOR');
-      expect(mockPrisma.kinshipRelation.create).toHaveBeenCalledWith({
-        data: {
+      expect(mockPrisma.kinshipRelation.create).toHaveBeenCalledWith(
+        {
           projectId: 'project-1',
           fromPersonId: 'father-1',
           toPersonId: 'child-1',
@@ -162,7 +168,8 @@ describe('McpService', () => {
           inverseRelationType: 'BIOLOGICAL_CHILD_OF',
           status: 'CONFIRMED',
         },
-      });
+        { userId: mockUser.userId, role: 'USER' },
+      );
       expect(mockPrisma.revision.create).toHaveBeenCalled();
       expect(res.content[0].text).toContain('Successfully established kinship relation');
     });

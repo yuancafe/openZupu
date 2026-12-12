@@ -1,4 +1,6 @@
 /* eslint-disable */
+import { validate } from 'class-validator';
+import { CreatePersonDto } from './dto/create-person.dto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PersonService } from './person.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -40,6 +42,24 @@ describe('PersonService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('loads map coordinates for administrators and ordinary members', async () => {
+    for (const admin of [true, false]) {
+      await service.findAll('p1', 'me', admin);
+      expect(mockPrisma.person.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ projectId: 'p1' }),
+        include: { nativePlace: true, ancestralPlace: true, residencePlace: true },
+      }));
+    }
+  });
+
+  it('accepts era dates and rejects markup and fractional generations', async () => {
+    const dto = Object.assign(new CreatePersonDto(), { projectId: 'p', birthDate: '清咸丰三年正月初一' });
+    expect(await validate(dto)).toHaveLength(0);
+    dto.birthDate = '<invalid>';
+    dto.generationNumber = 1.5;
+    expect(await validate(dto)).toHaveLength(2);
   });
 
   describe('findGeneticMatches', () => {

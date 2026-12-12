@@ -28,8 +28,11 @@ export class EvidenceController {
   }
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  findAll(
+    @Query('projectId') projectId?: string,
+    @Query('sourceId') sourceId?: string,
+  ) {
+    return this.service.findAll(projectId, sourceId);
   }
 
   @Get(':id')

@@ -260,6 +260,22 @@ describe('AuditLogInterceptor', () => {
   });
 
   describe('sensitive field redaction', () => {
+    it('awaits the snapshot before the mutation and excludes sensitive nested data', async () => {
+      const ctx = createMockContext({
+        method: 'PATCH', path: '/api/persons/a', params: { id: 'a' }, user: { userId: 'me' },
+      });
+      let version = 1;
+      // Model Prisma lazy promise evaluation.
+      mockPrisma.person.findUnique.mockReturnValue({
+        then: (resolve: any) => resolve({ version, dnaMarkers: 'redact' }),
+      });
+      const next = { handle: () => of({ version: ++version, nested: { apiKey: 'redact' } }) };
+      await firstValueFrom(interceptor.intercept(ctx, next));
+      const changes = JSON.parse(mockPrisma.revision.create.mock.calls[0][0].data.changes);
+      expect(changes.before).toEqual({ version: 1 });
+      expect(changes.after).toEqual({ version: 2, nested: {} });
+    });
+
     it('should redact password/token fields from audit before/after state', async () => {
       const beforeState = {
         id: 'u-1',

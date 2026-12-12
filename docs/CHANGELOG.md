@@ -5,6 +5,23 @@ All notable changes to OpenZupu will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-13
+
+### Added
+- A responsive library with illustrated book covers, search, sorting, and compact view.
+- People filters, pagination, per-person tree navigation, profile editing by section, and map locations in a text list.
+- A configurable starting generation, transactional poem replacement, and a distinction between unchecked records and completed scans.
+- Single-book JSON import and separate CSV downloads for people and relationships.
+
+### Fixed
+- Corrected GEDCOM parsing, normalized child-to-parent relations, checked ancestry cycles, and restricted access to records in other books.
+- Corrected statistics, dates, location fields, map filtering, and chart links. Updated demo data to 210 fictional records.
+- Web sessions now use first-party HttpOnly cookies with one refresh per tab at a time. The demo uses a read-only guest.
+
+### Operations
+- The API no longer clears demo records or accepts destructive schema changes on startup. Only enable DEMO_MODE on a dedicated demo database.
+- Docker Compose now uses PostgreSQL. See the README for the new configuration and back up existing databases before upgrading.
+
 ## [1.9.0] - 2026-07-10
 ### Added
 - **Interactive Leaflet Migration Map**: Integrated an interactive, sepia-styled historical mapping component powered by Leaflet.js. Plots birth, residence, and burial places with coordinate overlays and connects them using sequential flowlines.

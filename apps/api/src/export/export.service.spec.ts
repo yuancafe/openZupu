@@ -1,34 +1,12 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { ExportService } from './export.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 describe('ExportService', () => {
-  let service: ExportService;
-  let mockPrisma: any;
-
-  beforeEach(async () => {
-    mockPrisma = {
-      person: {
-        findMany: jest.fn(),
-      },
-      kinshipRelation: {
-        findMany: jest.fn(),
-      },
-    };
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        ExportService,
-        {
-          provide: PrismaService,
-          useValue: mockPrisma,
-        },
-      ],
-    }).compile();
-
-    service = module.get<ExportService>(ExportService);
-  });
-
+  const mockPrisma = {
+    person: { findMany: jest.fn() },
+    kinshipRelation: { findMany: jest.fn() },
+  };
+  const service = new ExportService(mockPrisma as unknown as PrismaService);
   describe('exportGraphML', () => {
     it('should successfully escape XML special characters in person names to prevent XML injection', async () => {
       const mockPerson = {
@@ -40,12 +18,8 @@ describe('ExportService', () => {
         deathDate: '2020-01-01',
       };
 
-      jest
-        .spyOn(mockPrisma.person, 'findMany')
-        .mockResolvedValue([mockPerson] as any);
-      jest
-        .spyOn(mockPrisma.kinshipRelation, 'findMany')
-        .mockResolvedValue([] as any);
+      mockPrisma.person.findMany.mockResolvedValue([mockPerson]);
+      mockPrisma.kinshipRelation.findMany.mockResolvedValue([]);
 
       const xml = await service.exportGraphML('proj-1');
 

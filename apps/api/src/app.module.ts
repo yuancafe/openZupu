@@ -71,7 +71,7 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
     ThrottlerModule.forRoot([
       {
         ttl: 60000,
-        limit: 30, // Limit each client to 30 requests per minute
+        limit: 180, // Lists and chart navigation share one client.
       },
     ]),
   ],

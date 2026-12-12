@@ -16,6 +16,8 @@ import { KinshipRelationService } from './kinship-relation.service';
 import { CreateKinshipRelationDto } from './dto/create-kinship-relation.dto';
 import { UpdateKinshipRelationDto } from './dto/update-kinship-relation.dto';
 
+type AuthenticatedRequest = { user: { userId: string; role: string } };
+
 @Controller('kinship-relation')
 @ApiTags('KinshipRelation')
 @UseGuards(AuthGuard('jwt'))
@@ -25,28 +27,34 @@ export class KinshipRelationController {
   ) {}
 
   @Post()
-  create(@Body() createDto: CreateKinshipRelationDto) {
-    return this.kinshipRelationService.create(createDto);
+  create(
+    @Request() req: AuthenticatedRequest,
+    @Body() createDto: CreateKinshipRelationDto,
+  ) {
+    return this.kinshipRelationService.create(createDto, req.user);
   }
 
   @Get()
   findAll(
-    @Request() req: any,
+    @Request() req: AuthenticatedRequest,
     @Query('projectId') projectId?: string,
     @Query('personId') personId?: string,
   ) {
-    const isSystemAdmin = req.user?.role === 'ADMIN';
-    return this.kinshipRelationService.findAll(projectId, personId, req.user?.userId, isSystemAdmin);
+    return this.kinshipRelationService.findAll(projectId, personId, req.user);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.kinshipRelationService.findOne(id);
+  findOne(@Request() req: AuthenticatedRequest, @Param('id') id: string) {
+    return this.kinshipRelationService.findOne(id, req.user);
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateDto: UpdateKinshipRelationDto) {
-    return this.kinshipRelationService.update(id, updateDto);
+  update(
+    @Request() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() updateDto: UpdateKinshipRelationDto,
+  ) {
+    return this.kinshipRelationService.update(id, updateDto, req.user);
   }
 
   @Delete(':id')

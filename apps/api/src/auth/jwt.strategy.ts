@@ -1,6 +1,6 @@
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -27,7 +27,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: any) {
+  async validate(payload: {
+    sub?: string;
+    username?: string;
+    role?: string;
+    tokenUse?: string;
+  }) {
+    if (
+      !payload.sub ||
+      !payload.username ||
+      payload.tokenUse === 'refresh' ||
+      (payload.role !== 'USER' && payload.role !== 'ADMIN')
+    ) {
+      throw new UnauthorizedException('Expected an access token');
+    }
     return {
       userId: payload.sub,
       username: payload.username,

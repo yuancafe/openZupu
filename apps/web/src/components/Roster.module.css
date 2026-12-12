@@ -1,0 +1,121 @@
+.roster {
+  --stroke:#e4e7de;
+  --pine:#174c40;
+  color:#30473e;
+  font-size:.9rem;
+  line-height:1.55;
+  container-type:inline-size;
+  min-width:0;
+  overflow-wrap:anywhere;
+  padding:0 clamp(1rem,2vw,1.6rem) 1.1rem;
+}
+.roster :is(a,button) {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:.35rem;
+  color:var(--pine);
+  font-weight:550;
+  cursor:pointer;
+  min-height:2.25rem;
+}
+.roster :is(button,a):hover { color:#a6442e; }
+.roster :is(a,button,select,input):focus-visible { outline:2px solid #357d69; outline-offset:2px; }
+.roster svg { flex:none; }
+.controls {
+  display:grid;
+  grid-template-columns:minmax(14rem,1fr) auto auto auto;
+  align-items:center;
+  gap:.7rem;
+  padding-top:1rem;
+}
+.roster :is(input,select), .pager button {
+  background:#fff;
+  border:1px solid #d5ddd4;
+  border-radius:.5rem;
+  color:#30473e;
+  font-size:.9rem;
+  min-width:0;
+  height:2.65rem;
+  padding:0 .8rem;
+}
+.roster select { cursor:pointer; }
+.controls :is(select,input) { width:100%; }
+.controls .search,.controls .order { position:relative; min-width:0; }
+.controls svg { position:absolute; top:50%; left:.85rem; transform:translateY(-50%); color:#64776f; pointer-events:none; }
+.controls label :is(input,select) { padding-left:2.4rem; }
+.summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  color:#65756e;
+  font-size:.85rem;
+  min-height:2.8rem;
+  gap:.4rem;
+  scroll-margin-top:6rem;
+  outline:none;
+  font-variant-numeric:tabular-nums;
+}
+.roster table { width:100%; text-align:left; border-collapse:separate; border-spacing:0; }
+.roster :is(td,th) { padding:.72rem .8rem; vertical-align:middle; }
+.roster thead th { font-weight:550; color:#50675d; background:#eef3ed; font-size:.84rem; }
+.roster thead th:first-child { border-radius:.5rem 0 0 .5rem; }
+.roster thead th:last-child { border-radius:0 .5rem .5rem 0; text-align:right; }
+.roster tbody :is(td,th) { border-bottom:1px solid var(--stroke); }
+.roster tbody tr:hover { background-color:#fafbf6; }
+.roster .name { justify-content:flex-start; gap:.8rem; font-size:1.03rem; font-weight:650; }
+.avatar {
+  width:2.35rem;
+  height:2.35rem;
+  border-radius:50%;
+  overflow:hidden;
+  display:grid;
+  place-items:center;
+  flex:none;
+  font:600 1.1rem "Songti SC",STSong,serif;
+  background:#e8f1eb;
+  color:#28594b;
+}
+.avatar img { width:100%; height:100%; object-fit:cover; }
+.generation span { color:#727d73; }
+.dates { font-variant-numeric:tabular-nums; max-width:19rem; }
+.status span { padding:.24rem .55rem; font-size:.8rem; border-radius:.35rem; white-space:nowrap; }
+.living { color:#225d48; background:#e8f3e8; }
+.deceased { color:#69685f; background:#f3f2ed; }
+.roster .actions { white-space:nowrap; text-align:right; }
+.actions button { margin-right:1rem; }
+.actions :is(button,a) { vertical-align:middle; }
+.pager,.empty { display:flex; justify-content:center; align-items:center; gap:.75rem; padding:1.1rem 0 0; }
+.pager button:disabled { opacity:.45; cursor:not-allowed; }
+.empty { flex-direction:column; padding:3rem 1rem; color:#60716a; text-align:center; }
+@container (max-width: 800px) {
+  .controls { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .search { grid-column:1/-1; }
+  .roster :is(input,select) { font-size:1rem; }
+  .roster table,.roster tbody { display:block; }
+  .roster thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .roster tbody tr {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto auto;
+    grid-template-areas:"name sex status" "gen gen gen" "dates dates dates" "actions actions actions";
+    gap:.4rem .7rem;
+    border:1px solid var(--stroke);
+    border-radius:.7rem;
+    padding:.9rem;
+  }
+  .roster tbody tr+tr { margin-top:.7rem; }
+  .roster tbody :is(td,th) { border:none; padding:0; align-self:center; min-width:0; }
+  .roster tbody th { grid-area:name; }
+  .sex { grid-area:sex; }
+  .status { grid-area:status; }
+  .generation { grid-area:gen; }
+  .dates { grid-area:dates; max-width:none; }
+  .roster tbody .actions { grid-area:actions; border-top:1px solid var(--stroke); margin-top:.3rem; padding-top:.35rem; }
+  .actions :is(a,button) { min-height:2.55rem; }
+}
+@container (max-width: 510px) {
+  .controls { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .order { grid-column:1/-1; }
+  .pager { gap:.45rem; }
+  .pager :is(button,select) { font-size:.85rem; padding:0 .5rem; }
+}

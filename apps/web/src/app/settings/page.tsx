@@ -1,300 +1,154 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
+import { Check, CircleUserRound, Languages, LogOut, Search, Trash2, UserPlus, UsersRound } from "lucide-react";
 import { useLanguage } from "@/components/LanguageContext";
-import { apiFetch, clearAuthSession } from "@/lib/api";
+import { LoadError, request, useAction, useRecord } from "@/components/RecordForms";
+import s from "@/components/RecordForms.module.css";
+import { readUser, signOut } from "@/lib/api";
+
+type Account = {id: string; username: string; email: string; role: string};
+
+function subscribe(onChange: () => void) {
+  window.addEventListener("openzupu-auth-change", onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener("openzupu-auth-change", onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
 
 export default function SettingsPage() {
   const { t, language, setLanguage } = useLanguage();
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [users, setUsers] = useState<any[]>([]);
-
-  // Create User Form State
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState("USER");
-  const [msg, setMsg] = useState({ text: "", isError: false });
-
-  const fetchUsers = () => {
-    apiFetch("/users")
-      .then((res) => res.json())
-      .then((data) => setUsers(Array.isArray(data) ? data : []))
-      .catch((err) => console.error("Error fetching users:", err));
-  };
-
-  useEffect(() => {
-    const userStr = localStorage.getItem("user");
-    if (userStr) {
-      const parsed = JSON.parse(userStr);
-      setCurrentUser(parsed);
-      if (parsed.role === "ADMIN") {
-        fetchUsers();
-      }
-    }
-  }, []);
-
-  const handleSignOut = () => {
-    clearAuthSession();
-    window.location.href = "/login";
-  };
-
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMsg({ text: "", isError: false });
-    try {
-      const res = await apiFetch("/users", {
-        method: "POST",
-        body: JSON.stringify({ username, email, password, role }),
-      });
-      if (res.ok) {
-        setMsg({ text: t("success"), isError: false });
-        setUsername("");
-        setEmail("");
-        setPassword("");
-        setRole("USER");
-        fetchUsers();
-      } else {
-        const data = await res.json();
-        setMsg({ text: data.message || t("error"), isError: true });
-      }
-    } catch (err) {
-      setMsg({ text: t("error"), isError: true });
-    }
-  };
-
-  const handleDeleteUser = async (id: string) => {
-    if (id === currentUser?.id) {
-      alert("Cannot delete your own administrator account.");
-      return;
-    }
-    if (!confirm("Are you sure you want to delete this user account?")) return;
-
-    try {
-      const res = await apiFetch(`/users/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        fetchUsers();
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
+  const zh = language === "zh";
+  const sessionId = useSyncExternalStore(subscribe, () => readUser()?.id || "", () => null);
+  const profile = useRecord<Account>(sessionId ? `/users/${sessionId}` : null);
+  const user = profile.data;
+  const {run, busy, feedback} = useAction();
+  const roleName = (account: Account) => account.role === "ADMIN" ? t("roleSystemAdmin") : t("roleUser");
   return (
-    <div className="max-w-6xl mx-auto space-y-8">
-      {/* Page Title */}
-      <div>
-        <h2 className="text-3xl font-bold tracking-tight text-slate-900">{t("systemSettings")}</h2>
-        <p className="mt-2 text-sm text-slate-500">
-          Configure system options, language preferences, and manage users.
-        </p>
-      </div>
-
-      {/* Session and Language Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Language Section */}
-        <section className="bg-white p-6 rounded-lg border border-slate-200 shadow-sm space-y-4">
-          <h3 className="text-lg font-semibold border-b border-slate-100 pb-2 flex items-center gap-2">
-            🌐 {t("languageSettingLabel")}
-          </h3>
-          <div className="flex gap-4">
-            <button
-              onClick={() => setLanguage("zh")}
-              className={`px-4 py-2 border rounded-md font-medium text-sm transition-all ${
-                language === "zh"
-                  ? "bg-blue-600 border-blue-600 text-white shadow"
-                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              简体中文 (Chinese)
-            </button>
-            <button
-              onClick={() => setLanguage("en")}
-              className={`px-4 py-2 border rounded-md font-medium text-sm transition-all ${
-                language === "en"
-                  ? "bg-blue-600 border-blue-600 text-white shadow"
-                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              English (English)
-            </button>
-          </div>
-        </section>
-
-        {/* Current Session */}
-        <section className="bg-white p-6 rounded-lg border border-slate-200 shadow-sm space-y-4">
-          <h3 className="text-lg font-semibold border-b border-slate-100 pb-2">
-            🔑 Session Profile
-          </h3>
-          {currentUser ? (
-            <div className="space-y-2 text-sm text-slate-600">
-              <p>
-                Signed in as <span className="font-semibold text-slate-900">{currentUser.username}</span>
-              </p>
-              <p>System Role: <span className="font-semibold text-blue-600">{currentUser.role}</span></p>
-              <button
-                onClick={handleSignOut}
-                className="mt-3 rounded-md border border-red-200 bg-red-50 hover:bg-red-100 px-3.5 py-1.5 text-xs font-semibold text-red-700"
-              >
-                Sign out / 注销
-              </button>
+    <div className={s.page}>
+      <h1>{t("settings")}</h1>
+      <section className={`${s.card} grid md:grid-cols-2 gap-6`}>
+        <div>
+          <h2><CircleUserRound size={21}/>{zh ? "当前账号" : "Your account"}</h2>
+          {user ? (
+            <div className={`${s.row} mt-4`}>
+              <div>
+                <div className="flex items-center gap-3 flex-wrap"><strong>{user.username}</strong><span className={s.badge}>{roleName(user)}</span></div>
+                <p className={s.subtle}>{user.email}</p>
+              </div>
+              <button disabled={busy} onClick={() => run(signOut, "")} className={s.danger}><LogOut size={16}/>{t("signOut")}</button>
             </div>
-          ) : (
-            <div className="text-sm text-slate-600">
-              <p>You are not signed in.</p>
-              <Link href="/login" className="mt-3 inline-block rounded-md bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">
-                Sign in
-              </Link>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* User Management Section (Admin Only) */}
-      {currentUser?.role === "ADMIN" && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Create User Form */}
-          <div className="bg-white p-6 rounded-lg border border-slate-200 shadow-sm space-y-4 lg:col-span-1">
-            <h3 className="text-lg font-semibold border-b border-slate-100 pb-2">
-              👤 {t("createUser")}
-            </h3>
-            {msg.text && (
-              <p className={`p-2.5 rounded text-sm font-semibold border ${
-                msg.isError ? "bg-red-50 border-red-200 text-red-700" : "bg-green-50 border-green-200 text-green-700"
-              }`}>
-                {msg.text}
-              </p>
-            )}
-            <form onSubmit={handleCreateUser} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">{t("usernameLabel")}</label>
-                <input
-                  type="text"
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">{t("emailLabel")}</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">{t("passwordLabel")}</label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">{t("roleLabel")}</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800 text-sm"
-                >
-                  <option value="USER">{t("roleUser")}</option>
-                  <option value="ADMIN">{t("roleSystemAdmin")}</option>
-                </select>
-              </div>
-              <button
-                type="submit"
-                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-md font-semibold text-sm transition-colors shadow"
-              >
-                {t("saveUser")}
-              </button>
-            </form>
-          </div>
-
-          {/* User List */}
-          <div className="bg-white p-6 rounded-lg border border-slate-200 shadow-sm space-y-4 lg:col-span-2">
-            <h3 className="text-lg font-semibold border-b border-slate-100 pb-2">
-              📋 {t("registeredUsers")}
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold text-slate-500">{t("usernameLabel")}</th>
-                    <th className="px-4 py-3 font-semibold text-slate-500">{t("emailLabel")}</th>
-                    <th className="px-4 py-3 font-semibold text-slate-500">{t("roleLabel")}</th>
-                    <th className="px-4 py-3 font-semibold text-slate-500 text-right">{t("actions")}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {users.map((u) => (
-                    <tr key={u.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-4 font-medium text-slate-900">{u.username}</td>
-                      <td className="px-4 py-4 text-slate-600">{u.email}</td>
-                      <td className="px-4 py-4">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${
-                          u.role === "ADMIN" ? "bg-red-100 text-red-800" : "bg-blue-100 text-blue-800"
-                        }`}>
-                          {u.role === "ADMIN" ? t("roleSystemAdmin") : t("roleUser")}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-right">
-                        {u.id !== currentUser?.id && (
-                          <button
-                            onClick={() => handleDeleteUser(u.id)}
-                            className="text-red-500 hover:text-red-700 font-semibold text-xs border border-red-200 hover:border-red-300 rounded px-2 py-1 bg-red-50"
-                          >
-                            {t("delete")}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          ) : profile.failed ? <LoadError retry={profile.reload}/> : sessionId === "" ? (
+            <Link className={s.link} href="/login">{zh ? "登录" : "Sign in"}</Link>
+          ) : <p className={s.empty}>{t("loading")}</p>}
         </div>
-      )}
-
-      {/* Demo Accounts List */}
-      <section className="rounded-lg border border-slate-200 bg-white p-6">
-        <h3 className="text-lg font-medium text-slate-900 border-b border-slate-100 pb-2 mb-4">Demo Accounts</h3>
-        <div className="overflow-hidden rounded-md border border-slate-200">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-2 font-semibold">Username</th>
-                <th className="px-4 py-2 font-semibold">Password</th>
-                <th className="px-4 py-2 font-semibold">Role</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-slate-700">
-              <tr>
-                <td className="px-4 py-2 font-medium">admin</td>
-                <td className="px-4 py-2 font-mono">admin123</td>
-                <td className="px-4 py-2">Administrator (System Admin)</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2 font-medium">zhang_curator</td>
-                <td className="px-4 py-2 font-mono">editor123</td>
-                <td className="px-4 py-2">Curator (Project Editor)</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2 font-medium">guest</td>
-                <td className="px-4 py-2 font-mono">editor123</td>
-                <td className="px-4 py-2">Read-only demo (Guest)</td>
-              </tr>
-            </tbody>
-          </table>
+        <div className="md:border-l md:pl-6 border-[#e5e4db]">
+          <h2><Languages size={21}/>{t("languageSettingLabel")}</h2>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {(["zh", "en"] as const).map(lang => (
+              <button key={lang} onClick={() => setLanguage(lang)} className={s.secondary} aria-pressed={language === lang}>
+                {language === lang && <Check size={16}/>}{lang === "zh" ? "简体中文" : "English"}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
+      {user?.role === "ADMIN" && <UserAdmin key={user.id} user={user} roleName={roleName}/>}
+      {feedback}
+    </div>
+  );
+}
+
+function UserAdmin({user, roleName}: {user: Account; roleName: (u: Account) => string}) {
+  const { t, language } = useLanguage();
+  const zh = language === "zh";
+  const accounts = useRecord<Account[]>("/users");
+  const {busy, run, feedback, fail} = useAction();
+  const [query, setQuery] = useState("");
+  const visible = accounts.data?.filter(account =>
+    [account.username, account.email].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))
+  );
+
+  function createAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const username = String(data.get("username")).trim();
+    const role = data.get("role");
+    if (!username) return fail(zh ? "请输入用户名。" : "Enter a username.");
+    if (role === "ADMIN" && !confirm(zh ? `确认授予 ${username} 系统管理权限？` : `Grant system administrator access to ${username}?`)) return;
+    void run(async () => {
+      await request("/users", {
+        method: "POST",
+        body: JSON.stringify({ username, email: String(data.get("email")).trim(), password: data.get("password"), role }),
+      });
+      form.reset();
+      accounts.reload();
+      setQuery("");
+    }, zh ? "已创建账号" : "Account created");
+  }
+
+  function removeAccount(account: Account) {
+    if (account.id === user.id) return;
+    if (!confirm(zh ? `确认删除账号「${account.username}」？此操作无法撤销。` : `Permanently delete the account “${account.username}”?`)) return;
+    void run(async () => {
+      await request(`/users/${account.id}`, { method: "DELETE" });
+      accounts.reload();
+    }, zh ? "已删除账号" : "Account deleted");
+  }
+
+  return (
+    <div className={s.split}>
+      <section className={s.card}>
+        <h2><UserPlus size={21}/>{t("createUser")}</h2>
+        <form onSubmit={createAccount} className={s.divider}>
+          <fieldset disabled={busy} className="grid gap-4">
+            <label className={s.field}>{t("usernameLabel")}<input name="username" required autoComplete="off"/></label>
+            <label className={s.field}>{t("emailLabel")}<input name="email" required type="email" autoComplete="off"/></label>
+            <label className={s.field}>{t("passwordLabel")}<input name="password" required type="password" minLength={6} autoComplete="new-password" placeholder={zh ? "至少 6 个字符" : "At least 6 characters"}/></label>
+            <label className={s.field}>{t("roleLabel")}
+              <select name="role">
+                <option value="USER">{t("roleUser")}</option>
+                <option value="ADMIN">{t("roleSystemAdmin")}</option>
+              </select>
+            </label>
+            <button type="submit" className={s.primary}>{t("saveUser")}</button>
+          </fieldset>
+        </form>
+      </section>
+      <section className={s.card}>
+        <div className={s.row}>
+          <h2><UsersRound size={21}/>{t("registeredUsers")} {accounts.data && <span className={s.badge}>{accounts.data.length}</span>}</h2>
+          <label className={`${s.field} relative w-full sm:w-64`}>
+            <span className="sr-only">{zh ? "查找用户" : "Search users"}</span>
+            <Search size={17} className="absolute left-3 top-[calc(50%+2px)] -translate-y-1/2"/>
+            <input type="search" style={{paddingLeft:"2.3rem"}} placeholder={zh ? "搜索用户名或邮箱" : "Search name or email"} value={query} onChange={e => setQuery(e.target.value)}/>
+          </label>
+        </div>
+        {accounts.failed ? <LoadError retry={accounts.reload}/> : !visible ? <p className={s.empty}>{t("loading")}</p> :
+         !visible.length ? <p className={s.empty}>{zh ? "未找到匹配的用户。" : "No users found."}</p> : (
+          <ul className={`${s.list} mt-4`}>
+            {visible.map(account => (
+              <li key={account.id} className={s.row}>
+                <div className="flex-1 min-w-32">
+                  <strong>{account.username}</strong>
+                  <div className={s.subtle}>{account.email}</div>
+                </div>
+                <span className={s.badge}>{roleName(account)}</span>
+                {account.id !== user.id ? (
+                  <button className={s.danger} disabled={busy} aria-label={`${t("delete")} ${account.username}`} onClick={() => removeAccount(account)}>
+                    <Trash2 size={15}/>{t("delete")}
+                  </button>
+                ) : <span className={`${s.subtle} text-center min-w-[3.5rem]`}>{zh ? "本人" : "You"}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {feedback}
     </div>
   );
 }

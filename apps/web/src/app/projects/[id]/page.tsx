@@ -1,10 +1,23 @@
 "use client";
-import { useEffect, useState, use, Suspense } from "react";
+import { useRef, useEffect, useState, use, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, readUser } from "@/lib/api";
 import { useLanguage } from "@/components/LanguageContext";
 import MigrationMap from "@/components/MigrationMap";
+
+import { ArrowLeft, UsersRound, Network, ChartColumn, History, MapPinned, BookOpen, ScrollText, UserRoundCog, ArrowDownUp, Plus, Download, Upload, Printer, ShieldCheck, FileText } from "lucide-react";
+import GenerationPanel from "@/components/GenerationPanel";
+import { Statistics, Timeline } from "@/components/Insights";
+import Roster from "@/components/Roster";
+
+import Image from "next/image";
+import type { Person, Relation, Source } from "./persons/[personId]/profile";
+
+type CatalogueEntry = Source & { sourceType: string; year?: string; url?: string; notes?: string };
+type Member = { id: string; userId:string; role:string; user?:{username:string;email?:string} };
+type Line = {person:Person; generation:number; relationPath:string};
+type Sequence = {id:string; generationNumber:number; character:string; poem?:string | null};
 
 function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) {
   const unwrappedParams = use(params);
@@ -13,32 +26,48 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
   const router = useRouter();
   const pathname = usePathname();
 
-  const [project, setProject] = useState<any>(null);
-  const [persons, setPersons] = useState<any[]>([]);
-  const [relations, setRelations] = useState<any[]>([]);
-  const [members, setMembers] = useState<any[]>([]);
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [project, setProject] = useState<{id:string;name:string;description?:string;ownerId:string}|null>(null);
+  const [persons, setPersons] = useState<Person[]>([]);
+  const [relations, setRelations] = useState<Relation[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [currentUser, setCurrentUser] = useState<ReturnType<typeof readUser>>(null);
 
-  // Active Tab state synced with URL search params
-  const urlTab = searchParams?.get("tab") || "list";
-  const [activeTab, setActiveTabState] = useState(urlTab);
-
+  const zh = language === "zh";
+  const tabs = [
+    ["list","族人名册","People",UsersRound], ["tree","世系图","Tree",Network],
+    ["stats","统计","Statistics",ChartColumn], ["migration","年表","Timeline",History],
+    ["map","迁徙地图","Map",MapPinned], ["sources","文献","Sources",BookOpen],
+    ["generations","字辈","Generations",ScrollText], ["members","协作者","Members",UserRoundCog],
+    ["tools","导入导出","Data",ArrowDownUp],
+  ] as const;
+  const tab = searchParams.get("tab");
+  const activeTab = tabs.find(([key]) => key === tab)?.[0] ?? "list";
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const nav = useRef<HTMLElement>(null);
+  const fetchProjectData = () => setRevision(n => n + 1);
+  const { id } = unwrappedParams;
+  const requestedRoot = searchParams.get("root");
   useEffect(() => {
-    if (urlTab !== activeTab) {
-      setActiveTabState(urlTab);
+    const selected = nav.current?.querySelector('[aria-current]');
+    if (selected && nav.current) {
+      const { left, right } = selected.getBoundingClientRect();
+      const bounds = nav.current.getBoundingClientRect();
+      if (left < bounds.left || right > bounds.right) nav.current.scrollLeft += left - bounds.left - 20;
     }
-  }, [urlTab, activeTab]);
-
-  const setActiveTab = (newTab: string) => {
-    setActiveTabState(newTab);
-    const urlParams = new URLSearchParams(window.location.search);
-    urlParams.set("tab", newTab);
-    router.push(`${pathname}?${urlParams.toString()}`);
+  }, [activeTab, project]);
+  const showTree = (root: string) => {
+    if (activeTab === "list") setTreeSubTab("descendant");
+    setSelectedBranchId("");
+    setExpandedNodes({});
+    router.push(pathname + "?tab=tree&root=" + encodeURIComponent(root), {scroll:false});
   };
 
   // Tree Tab Substate: 'descendant', 'ancestry', 'table'
   const [treeSubTab, setTreeSubTab] = useState("descendant");
-  const [rootPersonId, setRootPersonId] = useState("");
+  const rootPersonId = persons.find(p => p.id === requestedRoot)?.id ?? persons[0]?.id ?? "";
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
 
   // Add Member form state
@@ -66,7 +95,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
   const [excludeLiving, setExcludeLiving] = useState<boolean>(false);
 
   // V1.7 Sources Tab State
-  const [sources, setSources] = useState<any[]>([]);
+  const [sources, setSources] = useState<CatalogueEntry[]>([]);
   const [isCreatingSource, setIsCreatingSource] = useState(false);
   const [newSourceTitle, setNewSourceTitle] = useState("");
   const [newSourceType, setNewSourceType] = useState("BOOK");
@@ -80,97 +109,57 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
   const [newSourceNotes, setNewSourceNotes] = useState("");
 
   // V1.8 & V1.9 states
-  const [generations, setGenerations] = useState<any[]>([]);
-  const [branches, setBranches] = useState<any[]>([]);
-  const [places, setPlaces] = useState<any[]>([]);
-  const [poemInput, setPoemInput] = useState("");
-  const [validationResults, setValidationResults] = useState<any[]>([]);
-  const [isValidating, setIsValidating] = useState(false);
-
-  const fetchProjectData = () => {
-    apiFetch(`/projects/${unwrappedParams.id}`)
-      .then((res) => res.json())
-      .then((data) => {
-        setProject(data);
-        if (data && data.name) {
-          localStorage.setItem("active_project_name", data.name);
-          window.dispatchEvent(new CustomEvent("openzupu-project-active", { detail: data.name }));
-        }
-      })
-      .catch((err) => console.error("Error fetching project:", err));
-
-    apiFetch(`/persons?projectId=${unwrappedParams.id}`)
-      .then((res) => res.json())
-      .then((data) => {
-        const arr = Array.isArray(data) ? data : [];
-        setPersons(arr);
-        if (arr.length > 0 && !rootPersonId) {
-          setRootPersonId(arr[0].id);
-        }
-      })
-      .catch((err) => console.error("Error fetching persons:", err));
-
-    apiFetch(`/kinship-relation?projectId=${unwrappedParams.id}`)
-      .then((res) => res.json())
-      .then((data) => setRelations(Array.isArray(data) ? data : []))
-      .catch((err) => console.error("Error fetching relations:", err));
-
-    apiFetch(`/projects/${unwrappedParams.id}/members`)
-      .then((res) => res.json())
-      .then((data) => setMembers(Array.isArray(data) ? data : []))
-      .catch((err) => console.error("Error fetching members:", err));
-
-    apiFetch(`/sources?projectId=${unwrappedParams.id}`)
-      .then((res) => res.json())
-      .then((data) => setSources(Array.isArray(data) ? data : []))
-      .catch((err) => console.error("Error fetching sources:", err));
-
-    apiFetch(`/generations?projectId=${unwrappedParams.id}`)
-      .then((res) => res.json())
-      .then((data) => {
-        const arr = Array.isArray(data) ? data : [];
-        setGenerations(arr);
-        // Pre-fill poem input with the poem of the first generation record if found
-        const firstPoem = arr.find((g) => g.poem)?.poem;
-        if (firstPoem) setPoemInput(firstPoem);
-      })
-      .catch((err) => console.error("Error fetching generations:", err));
-
-    apiFetch(`/branches?projectId=${unwrappedParams.id}`)
-      .then((res) => res.json())
-      .then((data) => setBranches(Array.isArray(data) ? data : []))
-      .catch((err) => console.error("Error fetching branches:", err));
-
-    apiFetch(`/places`)
-      .then((res) => res.json())
-      .then((data) => setPlaces(Array.isArray(data) ? data : []))
-      .catch((err) => console.error("Error fetching places:", err));
-  };
+  const [generations, setGenerations] = useState<Sequence[]>([]);
+  const [branches, setBranches] = useState<{id:string;name:string}[]>([]);
 
   useEffect(() => {
-    fetchProjectData();
-    const userStr = typeof window !== "undefined" ? localStorage.getItem("user") : null;
-    if (userStr) {
-      setCurrentUser(JSON.parse(userStr));
-    }
-  }, [unwrappedParams.id]);
+    const controller = new AbortController();
+    const load = async (path: string) => {
+      const res = await apiFetch(path, {signal: controller.signal});
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json();
+    };
+    const query = "?projectId=" + id;
+    Promise.all([
+      load("/projects/" + id), load("/persons" + query), load("/kinship-relation" + query),
+      load("/projects/" + id + "/members"), load("/sources" + query),
+      load("/generations" + query), load("/branches" + query),
+    ]).then(([book, people, links, collaborators, references, sequence, branches]) => {
+      if (controller.signal.aborted) return;
+      if (!book?.id || ![people,links,collaborators,references,sequence,branches].every(Array.isArray)) throw new Error();
+      setProject(book);
+      setPersons(people);
+      setRelations(links);
+      setMembers(collaborators);
+      setSources(references);
+      setGenerations(sequence);
+      setBranches(branches);
+      setCurrentUser(readUser());
+      setLoadFailed(false);
+    }).catch(() => { if (!controller.signal.aborted) setLoadFailed(true); });
+    return () => controller.abort();
+  }, [id, revision]);
 
   const handleCreatePerson = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch("/persons", {
+      setSaving(true);
+      setFailure("");
+      if (!newGivenName.trim()) throw new Error();
+      const response = await apiFetch("/persons", {
         method: "POST",
         body: JSON.stringify({
           projectId: unwrappedParams.id,
-          givenName: newGivenName,
-          surname: newSurname,
+          givenName: newGivenName.trim(),
+          surname: newSurname.trim(),
           sex: newGender,
           birthDate: newBirthDate || null,
-          deathDate: newDeathDate || null,
+          deathDate: newIsLiving ? null : newDeathDate || null,
           isLiving: newIsLiving,
           privacyLevel: "Private",
         }),
       });
+      if (!response.ok) throw new Error();
       setIsCreatingPerson(false);
       setNewGivenName("");
       setNewSurname("");
@@ -179,9 +168,9 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
       setNewDeathDate("");
       setNewIsLiving(true);
       fetchProjectData();
-    } catch (err) {
-      console.error(err);
-    }
+    } catch {
+      setFailure(zh ? "未能保存。请检查姓名、日期和权限，填写的内容已保留。" : "Check name, dates and permissions. Your draft was kept.");
+    } finally { setSaving(false); }
   };
 
   const handleAddMember = async (e: React.FormEvent) => {
@@ -203,8 +192,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         const error = await res.json();
         alert(error.message || "Failed to add member");
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      setFailure(zh ? "未能更新协作者，请重试。" : "Could not update members. Please retry.");
     }
   };
 
@@ -220,8 +209,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         const error = await res.json();
         alert(error.message || "Failed to remove member");
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      setFailure(zh ? "未能更新协作者，请重试。" : "Could not update members. Please retry.");
     }
   };
 
@@ -237,104 +226,58 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         const error = await res.json();
         alert(error.message || "Failed to update role");
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      setFailure(zh ? "未能更新协作者，请重试。" : "Could not update members. Please retry.");
     }
   };
 
   // --- GEDCOM / GraphML / JSON & CSV Tools ---
-  const handleGedcomImport = async (e: React.FormEvent) => {
+  const handleGedcomImport = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!gedcomFile) return;
-    setImportStatus({ text: t("importing"), isError: false, loading: true });
-
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      try {
-        const fileContent = evt.target?.result as string;
-        const res = await apiFetch(`/projects/${unwrappedParams.id}/gedcom/import`, {
-          method: "POST",
-          body: JSON.stringify({ data: fileContent }),
-        });
-        if (res.ok) {
-          setImportStatus({ text: t("success"), isError: false, loading: false });
-          setGedcomFile(null);
-          fetchProjectData();
-        } else {
-          const errData = await res.json();
-          setImportStatus({ text: errData.message || t("error"), isError: true, loading: false });
-        }
-      } catch (err) {
-        setImportStatus({ text: t("error"), isError: true, loading: false });
-      }
-    };
-    reader.readAsText(gedcomFile);
-  };
-
-  const handleExportGedcom = async () => {
+    if (!gedcomFile || importStatus.loading || !canEdit) return;
+    const form = e.currentTarget;
+    const json = gedcomFile.name.toLowerCase().endsWith(".json");
+    if (json && !confirm(zh ? "合并本项目的 JSON 备份？相同 ID 的记录将按备份恢复。" : "Merge this backup? Matching records will be restored.")) return;
+    setImportStatus({ text: t("importing"), isError:false, loading:true });
     try {
-      const res = await apiFetch(`/projects/${unwrappedParams.id}/gedcom/export`);
-      if (res.ok) {
-        const text = await res.text();
-        const blob = new Blob([text], { type: "text/plain" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${project.name || "export"}.ged`;
-        a.click();
-        URL.revokeObjectURL(url);
-      }
-    } catch (err) {
-      console.error(err);
+      if (gedcomFile.size > 5 * 1024 * 1024) throw new Error();
+      const content = await gedcomFile.text();
+      const data = json ? JSON.parse(content) : {data: content};
+      if (json && !Array.isArray(data.persons)) throw new Error();
+      const response = await apiFetch("/projects/" + id + (json ? "/export/import-json" : "/gedcom/import"), {
+        method:"POST", body: JSON.stringify(data)
+      });
+      if (!response.ok) throw new Error();
+      setGedcomFile(null);
+      form.reset();
+      setImportStatus({ text:t("success"), isError:false, loading:false });
+      fetchProjectData();
+    } catch {
+      setImportStatus({ text:zh ? "导入失败，请检查文件格式、大小及记录归属。" : "Import failed. Check format, size and record ownership.",isError:true,loading:false });
     }
   };
 
-  const handleExportGraphml = async () => {
+  const download = async (path: string, ext: string) => {
+    setFailure("");
     try {
-      const res = await apiFetch(`/projects/${unwrappedParams.id}/export/graphml`);
-      if (res.ok) {
-        const text = await res.text();
-        const blob = new Blob([text], { type: "application/xml" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${project.name || "export"}.graphml`;
-        a.click();
-        URL.revokeObjectURL(url);
-      }
-    } catch (err) {
-      console.error(err);
+      const res = await apiFetch("/projects/" + id + "/" + path);
+      if (!res.ok) throw new Error();
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = project?.name + "." + ext;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 3000);
+    } catch {
+      setFailure(zh ? "下载失败，请稍后重试。" : "Download failed. Please retry.");
     }
   };
 
-  const handleExportJson = () => {
-    const dataStr = JSON.stringify(persons, null, 2);
-    const blob = new Blob([dataStr], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${project.name || "backup"}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportCsv = () => {
-    let csvContent = "\uFEFF"; // UTF-8 BOM
-    csvContent += "ID,Surname,Given Name,Gender,Birth,Death,Status\n";
-    persons.forEach((p) => {
-      csvContent += `"${p.id}","${p.surname || ""}","${p.givenName || ""}","${p.sex || ""}","${p.birthDate || ""}","${p.deathDate || ""}","${p.isLiving ? "Living" : "Deceased"}"\n`;
-    });
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${project.name || "persons"}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
   const handleCreateSource = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      setFailure("");
+      setSaving(true);
       const res = await apiFetch("/sources", {
         method: "POST",
         body: JSON.stringify({
@@ -351,6 +294,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
           notes: newSourceNotes,
         }),
       });
+      if (!res.ok) throw new Error();
       if (res.ok) {
         setIsCreatingSource(false);
         setNewSourceTitle("");
@@ -364,54 +308,49 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         setNewSourceNotes("");
         fetchProjectData();
       }
-    } catch (err) {
-      console.error("Error creating source:", err);
-    }
+    } catch {
+      setFailure(zh ? "文献未保存，请检查内容并重试。" : "Could not save source. Please retry.");
+    } finally { setSaving(false); }
   };
 
-  if (!project) return <div className="p-8 text-center text-slate-500">{t("loading")}</div>;
+  if (loadFailed) return <div role="alert" className="notice">
+    <Link href="/">{zh ? "返回谱书馆" : "Library"}</Link>
+    {zh ? "无法载入完整谱书，请检查网络及访问权限。" : "Could not load all records. Check access and connectivity."}
+    <button className="secondary" onClick={fetchProjectData}>{zh ? "重试" : "Retry"}</button>
+  </div>;
+  if (!project || project.id !== id) return <div role="status" className="notice">{t("loading")}</div>;
 
   const currentUserRoleInProject = members.find(m => m.userId === currentUser?.id)?.role;
-  const isOwner = project.ownerId === currentUser?.id || currentUser?.role === "ADMIN" || currentUserRoleInProject === "OWNER" || currentUserRoleInProject === "ADMIN";
+  const isOwner = project.ownerId === currentUser?.id || currentUser?.role === "ADMIN" || currentUserRoleInProject === "OWNER";
+  const canEdit = isOwner || ["EDITOR","ADMIN"].includes(currentUserRoleInProject ?? "");
 
   // --- Kinship Computations ---
-  const getParents = (personId: string) => {
-    const parentRels = relations.filter(
-      (r) =>
-        r.toPersonId === personId &&
-        ["BIOLOGICAL_FATHER_OF", "BIOLOGICAL_MOTHER_OF", "ADOPTIVE_FATHER_OF", "ADOPTIVE_MOTHER_OF"].includes(
-          r.relationType
-        )
-    );
-    const fatherRel = parentRels.find((r) => r.relationType.includes("FATHER"));
-    const motherRel = parentRels.find((r) => r.relationType.includes("MOTHER"));
-
-    return {
-      father: fatherRel ? persons.find((p) => p.id === fatherRel.fromPersonId) : null,
-      mother: motherRel ? persons.find((p) => p.id === motherRel.fromPersonId) : null,
-    };
+  const byId = new Map(persons.map(p => [p.id,p]));
+  const parents = new Map<string,Map<string,string>>();
+  const childrenById = new Map<string,Set<string>>();
+  const spousesById = new Map<string,Set<string>>();
+  const add = (items: Map<string,Set<string>>, from:string, to:string) => {
+    if (!items.has(from)) items.set(from,new Set());
+    items.get(from)!.add(to);
   };
-
-  const getSpouses = (personId: string) => {
-    const spouseRels = relations.filter(
-      (r) => r.relationType === "SPOUSE_OF" && (r.fromPersonId === personId || r.toPersonId === personId)
-    );
-    return spouseRels.map((r) => {
-      const spouseId = r.fromPersonId === personId ? r.toPersonId : r.fromPersonId;
-      return persons.find((p) => p.id === spouseId);
-    }).filter(Boolean);
+  for (const {fromPersonId: from, toPersonId: to, relationType: type} of relations) {
+    if (!byId.has(from) || !byId.has(to)) continue;
+    if (type === "SPOUSE_OF") {
+      add(spousesById,from,to);
+      add(spousesById,to,from);
+    } else if (["BIOLOGICAL_FATHER_OF","BIOLOGICAL_MOTHER_OF","BIOLOGICAL_PARENT_OF","ADOPTIVE_FATHER_OF","ADOPTIVE_MOTHER_OF"].includes(type)) {
+      add(childrenById,from,to);
+      if (!parents.has(to)) parents.set(to,new Map());
+      parents.get(to)!.set(type,from);
+    }
+  }
+  const getParents = (personId:string) => {
+    const family = parents.get(personId);
+    const parent = (type:string) => byId.get(family?.get("BIOLOGICAL_"+type+"_OF") ?? family?.get("ADOPTIVE_"+type+"_OF") ?? "");
+    return {father:parent("FATHER"),mother:parent("MOTHER")};
   };
-
-  const getChildren = (personId: string) => {
-    const childrenRels = relations.filter(
-      (r) =>
-        r.fromPersonId === personId &&
-        ["BIOLOGICAL_FATHER_OF", "BIOLOGICAL_MOTHER_OF", "ADOPTIVE_FATHER_OF", "ADOPTIVE_MOTHER_OF"].includes(
-          r.relationType
-        )
-    );
-    return childrenRels.map((r) => persons.find((p) => p.id === r.toPersonId)).filter(Boolean);
-  };
+  const getSpouses = (key:string) => Array.from(spousesById.get(key) ?? [], x=>byId.get(x)!);
+  const getChildren = (key:string) => Array.from(childrenById.get(key) ?? [], x=>byId.get(x)!);
 
   // --- Ancestry Visual Card Tree ---
   const renderAncestry = (rootId: string) => {
@@ -422,7 +361,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
     const fParents = father ? getParents(father.id) : { father: null, mother: null };
     const mParents = mother ? getParents(mother.id) : { father: null, mother: null };
 
-    const NodeBox = ({ person, title }: { person: any; title: string }) => (
+    const NodeBox = ({ person, title }: { person?: Person | null; title: string }) => (
       <div className={`p-4 rounded-lg border transition-all flex flex-col items-center justify-center text-center ${
         person
           ? "bg-white border-slate-200 shadow-sm hover:border-blue-400"
@@ -438,10 +377,10 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
               : "border-slate-200 text-slate-600"
           }`}>
             {person.avatarUrl ? (
-              <img src={person.avatarUrl} alt="" className="w-full h-full object-cover" />
+              <Image unoptimized width={40} height={40} referrerPolicy="no-referrer" src={person.avatarUrl} alt="" className="w-full h-full object-cover" />
             ) : (
               <span className="text-sm font-bold">
-                {person.surname ? person.surname[0] : (person.givenName ? person.givenName[0] : "👤")}
+                {person.surname ? person.surname[0] : (person.givenName ? person.givenName[0] : "")}
               </span>
             )}
           </div>
@@ -462,7 +401,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
     );
 
     return (
-      <div className="flex flex-col items-center space-y-8 w-full overflow-x-auto p-4">
+      <div className="flex flex-col items-center space-y-8 min-w-[650px] p-4">
         {/* Grandparents (Gen 2) */}
         <div className="grid grid-cols-4 gap-4 w-full max-w-4xl">
           <NodeBox person={fParents.father} title={`${t("paternalGrandfather")} (Father's Father)`} />
@@ -494,10 +433,10 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
             <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-500 mb-2">{t("rootPersonLabel")}</span>
             <div className={`w-12 h-12 rounded-full overflow-hidden flex items-center justify-center bg-slate-50 border-2 mb-2 border-blue-300`}>
               {self.avatarUrl ? (
-                <img src={self.avatarUrl} alt="" className="w-full h-full object-cover" />
+                <Image unoptimized width={40} height={40} referrerPolicy="no-referrer" src={self.avatarUrl} alt="" className="w-full h-full object-cover" />
               ) : (
                 <span className="text-base font-bold text-blue-700">
-                  {self.surname ? self.surname[0] : (self.givenName ? self.givenName[0] : "👤")}
+                  {self.surname ? self.surname[0] : (self.givenName ? self.givenName[0] : "")}
                 </span>
               )}
             </div>
@@ -514,20 +453,21 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
   };
 
   const toggleNode = (nodeId: string) => {
-    setExpandedNodes((prev) => ({ ...prev, [nodeId]: !prev[nodeId] }));
+    setExpandedNodes((prev) => ({ ...prev, [nodeId]: prev[nodeId] === false }));
   };
 
-  const renderDescendantNode = (person: any, currentDepth = 0): React.ReactNode => {
+  const renderDescendantNode = (person: Person, currentDepth = 0, ancestors = new Set<string>()): React.ReactNode => {
+    if (ancestors.has(person.id) || currentDepth > 100) return null;
     const spouses = getSpouses(person.id);
     const children = getChildren(person.id);
     const isExpanded = expandedNodes[person.id] !== false;
 
     return (
-      <div key={person.id} className="pl-6 border-l-2 border-slate-200/60 my-2 relative">
+      <div key={person.id} className="pl-4 border-l-2 border-slate-200/60 my-2 relative">
         <div className="flex items-center space-x-3 bg-white border border-slate-200/80 rounded-lg p-2.5 shadow-sm hover:border-slate-300 w-fit">
           {children.length > 0 && (
             <button
-              onClick={() => toggleNode(person.id)}
+              aria-label={isExpanded ? (zh?"折叠后代":"Collapse") : (zh?"展开后代":"Expand")} aria-expanded={isExpanded} onClick={() => toggleNode(person.id)}
               className="text-slate-400 hover:text-slate-600 focus:outline-none text-xs font-bold w-4 h-4 flex items-center justify-center border border-slate-200 rounded mr-0.5"
             >
               {isExpanded ? "−" : "+"}
@@ -542,10 +482,10 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
               : "border-slate-200 text-slate-600"
           }`}>
             {person.avatarUrl ? (
-              <img src={person.avatarUrl} alt="" className="w-full h-full object-cover" />
+              <Image unoptimized width={40} height={40} referrerPolicy="no-referrer" src={person.avatarUrl} alt="" className="w-full h-full object-cover" />
             ) : (
               <span className="text-[10px] font-bold">
-                {person.surname ? person.surname[0] : (person.givenName ? person.givenName[0] : "👤")}
+                {person.surname ? person.surname[0] : (person.givenName ? person.givenName[0] : "")}
               </span>
             )}
           </div>
@@ -564,7 +504,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
           {spouses.length > 0 && (
             <div className="flex items-center space-x-1 border-l border-slate-100 pl-2 ml-1 text-slate-400 text-xs">
               <span>⚭</span>
-              {spouses.map((s: any) => (
+              {spouses.map((s) => (
                 <Link key={s.id} href={`/projects/${project.id}/persons/${s.id}`} className="hover:text-blue-600 font-medium">
                   {s.surname || ""}{s.givenName || "Unnamed"}
                 </Link>
@@ -575,7 +515,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
         {children.length > 0 && isExpanded && (
           <div className="mt-2 space-y-1">
-            {children.map((child: any) => renderDescendantNode(child, currentDepth + 1))}
+            {children.map((child) => renderDescendantNode(child, currentDepth + 1, new Set(ancestors).add(person.id)))}
           </div>
         )}
       </div>
@@ -586,8 +526,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
     const root = persons.find((p) => p.id === rootPersonId);
     if (!root) return [];
 
-    const computedRows: any[] = [];
-    const queue = [{ id: root.id, gen: 1, relation: "Root" }];
+    const computedRows: Line[] = [];
+    const queue = [{ id: root.id, gen: 1, relation: zh ? "起始人物" : "Root" }];
     const visited = new Set<string>();
 
     while (queue.length > 0) {
@@ -630,19 +570,21 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
   };
 
   // V1.5 Traditional Chinese Pedigree Rendering Helpers
-  const renderVerticalTreeNode = (person: any, currentGenNum = 1): React.ReactNode => {
-    if (currentGenNum < minGen || currentGenNum > maxGen) return null;
-    if (excludeLiving && person.isLiving) return null;
-
+  const visible = (person?: Person): person is Person => !!person && (!excludeLiving || !person.isLiving);
+  const renderVerticalTreeNode = (person: Person, currentGenNum = 1, path = new Set<string>()): React.ReactNode => {
+    if (currentGenNum > Math.min(maxGen,50) || path.has(person.id)) return null;
+    const nextPath = new Set(path).add(person.id);
     const children = getChildren(person.id);
-    const spouses = getSpouses(person.id);
-
+    if (currentGenNum < minGen || !visible(person)) {
+      return <div key={person.id}>{children.map(child => renderVerticalTreeNode(child, currentGenNum+1,nextPath))}</div>;
+    }
+    const spouses = getSpouses(person.id).filter(visible);
     return (
       <div key={person.id} className="flex flex-row-reverse items-center relative my-4">
         {/* Vertical Person card on the right */}
         <div className="relative z-10 bg-[#fdfbf7] border-double border-4 border-red-700/80 p-3 flex flex-col items-center justify-center min-h-[140px] w-14 rounded shadow-sm select-none hover:border-red-950 transition-colors" style={{ writingMode: "vertical-rl" }}>
           {person.avatarUrl && (
-            <img src={person.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover mb-2 border border-red-200" style={{ writingMode: "horizontal-tb" }} />
+            <Image unoptimized width={40} height={40} referrerPolicy="no-referrer" src={person.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover mb-2 border border-red-200" style={{ writingMode: "horizontal-tb" }} />
           )}
           <span className="text-[9px] font-bold text-red-600 uppercase mb-1">{person.rankInSiblings || "子"}</span>
           <span className="text-sm font-bold text-slate-900 tracking-wider">
@@ -658,7 +600,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         {/* Spouse details stacked next to husband in traditional format */}
         {spouses.length > 0 && (
           <div className="flex flex-col gap-1 mr-1 justify-center">
-            {spouses.map((s: any) => (
+            {spouses.map((s) => (
               <div key={s.id} className="bg-[#fefefc] border border-dashed border-red-400 p-2 flex flex-col items-center justify-center text-[11px] w-9 rounded" style={{ writingMode: "vertical-rl" }}>
                 <span className="text-red-500 font-medium">配</span>
                 <Link href={`/projects/${project.id}/persons/${s.id}`} className="font-semibold text-slate-800 hover:underline">
@@ -677,8 +619,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         {/* Children column stacked vertically on the left */}
         {children.length > 0 && currentGenNum < maxGen && (
           <div className="flex flex-col border-r-2 border-red-500/80 pr-6 relative space-y-2">
-            {children.map((child: any) => {
-              const childNode = renderVerticalTreeNode(child, currentGenNum + 1);
+            {children.map((child) => {
+              const childNode = renderVerticalTreeNode(child, currentGenNum + 1, nextPath);
               if (!childNode) return null;
               return (
                 <div key={child.id} className="relative">
@@ -694,18 +636,18 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
     );
   };
 
-  const getFilteredBranchPersons = (): any[] => {
+  const getFilteredBranchPersons = () => {
     const branchRootId = selectedBranchId || rootPersonId;
     if (!branchRootId) return [];
 
     const branchRoot = persons.find(p => p.id === branchRootId);
     if (!branchRoot) return [];
 
-    const result: any[] = [];
+    const result: Omit<Line, "relationPath">[] = [];
     const visited = new Set<string>();
 
     const traverse = (pId: string, currentGen = 1) => {
-      if (visited.has(pId)) return;
+      if (currentGen > Math.min(50,maxGen) || visited.has(pId)) return;
       visited.add(pId);
 
       const p = persons.find(x => x.id === pId);
@@ -737,8 +679,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
       <div className="flex flex-row-reverse overflow-x-auto gap-6 p-8 bg-[#fdfaf2] border border-amber-200/40 rounded-lg min-h-[550px] font-serif shadow-inner select-none print:bg-white print:border-none print:shadow-none print:p-0">
         {branchPersons.map(({ person, generation }) => {
           const { father, mother } = getParents(person.id);
-          const spouses = getSpouses(person.id);
-          const children = getChildren(person.id);
+          const spouses = getSpouses(person.id).filter(visible);
+          const children = getChildren(person.id).filter(visible);
 
           return (
             <div 
@@ -753,7 +695,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                     第 {generation} 世
                   </span>
                   {person.avatarUrl && (
-                    <img src={person.avatarUrl} alt="" className="w-9 h-9 rounded-full border border-red-300 object-cover mt-2" style={{ writingMode: "horizontal-tb" }} />
+                    <Image unoptimized width={40} height={40} referrerPolicy="no-referrer" src={person.avatarUrl} alt="" className="w-9 h-9 rounded-full border border-red-300 object-cover mt-2" style={{ writingMode: "horizontal-tb" }} />
                   )}
                 </div>
                 
@@ -771,12 +713,12 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
                 {/* Relational parents */}
                 <div className="text-xs text-slate-700 font-medium space-y-1.5 mt-4 leading-relaxed border-t border-red-100/50 pt-2">
-                  {father && <div>父系：{father.surname}{father.givenName}</div>}
-                  {mother && <div>母系：{mother.surname}{mother.givenName}</div>}
+                  {visible(father) && <div>父系：{father.surname}{father.givenName}</div>}
+                  {visible(mother) && <div>母系：{mother.surname}{mother.givenName}</div>}
                   {spouses.length > 0 && (
                     <div>
-                      娶妻：
-                      {spouses.map((s: any) => `${s.surname || ""}${s.givenName || "氏"}`).join("、")}
+                      配偶：
+                      {spouses.map((s) => `${s.surname || ""}${s.givenName || "氏"}`).join("、")}
                     </div>
                   )}
                 </div>
@@ -786,8 +728,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                   {person.biography || "生卒考证不详。"}
                   {children.length > 0 && (
                     <div className="mt-3 text-red-800/80">
-                      生子：
-                      {children.map((c: any) => `${c.surname}${c.givenName}`).join("、")}
+                      子女：
+                      {children.map((c) => `${c.surname}${c.givenName}`).join("、")}
                     </div>
                   )}
                 </div>
@@ -810,7 +752,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
     const children = getChildren(rootPerson.id);
     
-    const wedgesLevel1: any[] = [];
+    const wedgesLevel1: {person:Person;grandchildren:Person[]}[] = [];
     let totalGrandchildren = 0;
     
     children.forEach(c => {
@@ -841,6 +783,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
       label: string,
       personId: string
     ) => {
+      if (endA - startA >= Math.PI * 2) endA -= 0.00001;
       const x1_in = x + innerR * Math.cos(startA);
       const y1_in = y + innerR * Math.sin(startA);
       const x2_in = x + innerR * Math.cos(endA);
@@ -873,7 +816,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
       }
 
       return (
-        <g key={personId} className="group cursor-pointer select-none">
+        <Link key={personId + "-" + startA + "-" + innerR} href={`/projects/${project.id}/persons/${personId}`} className="group cursor-pointer select-none">
           <path
             d={d}
             fill={fillColor}
@@ -881,7 +824,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
             strokeWidth={1.5}
             className="transition-all duration-300 hover:opacity-90 hover:stroke-amber-600"
           />
-          <Link href={`/projects/${project.id}/persons/${personId}`}>
+
             <text
               x={tx}
               y={ty}
@@ -892,8 +835,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
             >
               {label}
             </text>
-          </Link>
-        </g>
+        </Link>
       );
     };
 
@@ -940,7 +882,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
       );
 
       if (w.grandchildren.length > 0) {
-        w.grandchildren.forEach((g: any, gIndex: number) => {
+        w.grandchildren.forEach((g, gIndex: number) => {
           const gStartA = childStartAngle + (gIndex / childGrandkidsCount) * childWedgeAngle;
           const gEndA = gStartA + (1 / childGrandkidsCount) * childWedgeAngle;
 
@@ -956,7 +898,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
           const gChildren = getChildren(g.id);
           if (gChildren.length > 0) {
-            gChildren.forEach((gc: any, gcIndex: number) => {
+            gChildren.forEach((gc, gcIndex: number) => {
               const gcCount = gChildren.length;
               const gcStartA = gStartA + (gcIndex / gcCount) * (gEndA - gStartA);
               const gcEndA = gcStartA + (1 / gcCount) * (gEndA - gStartA);
@@ -981,321 +923,13 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
     return (
       <div className="flex flex-col items-center justify-center p-6 bg-[#fdfaf2]/60 rounded-2xl border border-amber-900/10 shadow-inner">
         <div className="border border-double border-4 border-amber-800/60 p-4 bg-white rounded-2xl shadow">
-          <svg width={600} height={600} className="max-w-full">
+          <svg viewBox="0 0 600 600" width={600} className="h-auto max-w-full">
             {paths}
           </svg>
         </div>
         <p className="text-xs font-serif text-amber-900 mt-4 text-center max-w-md">
-          🪭 <b>世系扇形图 (Concentric Fan Chart)</b>：以 <b>{rootPerson.surname}{rootPerson.givenName}</b> 为中心，由内向外依次展现后代世系（中心为根节点，二圈为子女，三圈为孙辈，外圈为曾孙辈）。
+          {zh ? "由内向外显示本人、子女、孙辈和曾孙辈。点击扇区查看人物。" : "Select a segment to view a child, grandchild or great-grandchild."}
         </p>
-      </div>
-    );
-  };
-
-  const getStatistics = () => {
-    const total = persons.length;
-    let male = 0;
-    let female = 0;
-    let unknown = 0;
-    let deceasedCount = 0;
-    let totalAge = 0;
-    const generations: { [key: number]: number } = {};
-    const yHaplogroups: { [key: string]: number } = {};
-    const mtHaplogroups: { [key: string]: number } = {};
-    let dnaCount = 0;
-
-    persons.forEach((p) => {
-      if (p.sex === "MALE" || p.sex === "Male") male++;
-      else if (p.sex === "FEMALE" || p.sex === "Female") female++;
-      else unknown++;
-
-      if (!p.isLiving && p.birthDate && p.deathDate) {
-        const birthYear = parseInt(p.birthDate.split("-")[0]);
-        const deathYear = parseInt(p.deathDate.split("-")[0]);
-        if (!isNaN(birthYear) && !isNaN(deathYear) && deathYear >= birthYear) {
-          totalAge += (deathYear - birthYear);
-          deceasedCount++;
-        }
-      }
-
-      const gen = p.generationNumber || 1;
-      generations[gen] = (generations[gen] || 0) + 1;
-
-      if (p.dnaSampleId) {
-        dnaCount++;
-        if (p.yHaplogroup) {
-          yHaplogroups[p.yHaplogroup] = (yHaplogroups[p.yHaplogroup] || 0) + 1;
-        }
-        if (p.mtHaplogroup) {
-          mtHaplogroups[p.mtHaplogroup] = (mtHaplogroups[p.mtHaplogroup] || 0) + 1;
-        }
-      }
-    });
-
-    const averageAge = deceasedCount > 0 ? Math.round(totalAge / deceasedCount) : null;
-
-    return {
-      total,
-      male,
-      female,
-      unknown,
-      deceasedCount,
-      averageAge,
-      generations,
-      yHaplogroups,
-      mtHaplogroups,
-      dnaCount
-    };
-  };
-
-  const renderStatsTab = () => {
-    const stats = getStatistics();
-    return (
-      <div className="space-y-6 animate-fadeIn">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="bg-white border border-slate-100 p-6 rounded-2xl shadow-sm relative overflow-hidden flex flex-col justify-between">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-amber-500"></div>
-            <div>
-              <span className="text-2xl">👥</span>
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-2">Total Clan Members</h4>
-              <p className="text-3xl font-extrabold text-slate-800 mt-1">{stats.total}</p>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-4">Database records registered under this repository</p>
-          </div>
-
-          <div className="bg-white border border-slate-100 p-6 rounded-2xl shadow-sm relative overflow-hidden flex flex-col justify-between">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-blue-500"></div>
-            <div>
-              <span className="text-2xl">🧬</span>
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-2">DNA Matching Coverage</h4>
-              <p className="text-3xl font-extrabold text-slate-800 mt-1">{stats.dnaCount}</p>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-4">Members carrying Y-STR / mtDNA mutational samples</p>
-          </div>
-
-          <div className="bg-white border border-slate-100 p-6 rounded-2xl shadow-sm relative overflow-hidden flex flex-col justify-between">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-500"></div>
-            <div>
-              <span className="text-2xl">⏳</span>
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-2">Average Lifespan</h4>
-              <p className="text-3xl font-extrabold text-slate-800 mt-1">
-                {stats.averageAge ? `${stats.averageAge} yrs` : "N/A"}
-              </p>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-4">Calculated from deceased ancestors with dates</p>
-          </div>
-
-          <div className="bg-white border border-slate-100 p-6 rounded-2xl shadow-sm relative overflow-hidden flex flex-col justify-between">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-purple-500"></div>
-            <div>
-              <span className="text-2xl">🌱</span>
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-2">Total Generations</h4>
-              <p className="text-3xl font-extrabold text-slate-800 mt-1">
-                {Object.keys(stats.generations).length}
-              </p>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-4">Generational range recorded in this book</p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white border border-slate-100 p-6 rounded-2xl shadow-sm">
-            <h4 className="text-sm font-bold text-slate-800 border-b border-slate-50 pb-3 mb-4">👨‍👩‍👧‍👦 Gender Balance Ratio</h4>
-            <div className="space-y-4">
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-1">
-                  <span className="text-blue-700">Male (男)</span>
-                  <span>{stats.male} ({stats.total > 0 ? Math.round((stats.male / stats.total) * 100) : 0}%)</span>
-                </div>
-                <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-                  <div className="bg-blue-500 h-full rounded-full" style={{ width: `${stats.total > 0 ? (stats.male / stats.total) * 100 : 0}%` }}></div>
-                </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-1">
-                  <span className="text-rose-700">Female (女)</span>
-                  <span>{stats.female} ({stats.total > 0 ? Math.round((stats.female / stats.total) * 100) : 0}%)</span>
-                </div>
-                <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-                  <div className="bg-rose-500 h-full rounded-full" style={{ width: `${stats.total > 0 ? (stats.female / stats.total) * 100 : 0}%` }}></div>
-                </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-xs font-semibold mb-1">
-                  <span className="text-slate-600">Unknown/Unspecified</span>
-                  <span>{stats.unknown} ({stats.total > 0 ? Math.round((stats.unknown / stats.total) * 100) : 0}%)</span>
-                </div>
-                <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-                  <div className="bg-slate-400 h-full rounded-full" style={{ width: `${stats.total > 0 ? (stats.unknown / stats.total) * 100 : 0}%` }}></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-100 p-6 rounded-2xl shadow-sm">
-            <h4 className="text-sm font-bold text-slate-800 border-b border-slate-50 pb-3 mb-4">📈 Generational Distribution</h4>
-            <div className="space-y-3 max-h-60 overflow-y-auto pr-1">
-              {Object.entries(stats.generations)
-                .sort((a, b) => Number(a[0]) - Number(b[0]))
-                .map(([genNum, count]) => {
-                  const maxCount = Math.max(...Object.values(stats.generations));
-                  const percentage = maxCount > 0 ? (count / maxCount) * 100 : 0;
-                  return (
-                    <div key={genNum} className="flex items-center gap-3">
-                      <span className="w-14 text-xs font-bold text-slate-500 shrink-0 text-right">Gen {genNum}</span>
-                      <div className="flex-1 bg-slate-50 h-5 rounded-md overflow-hidden relative border border-slate-100">
-                        <div className="bg-amber-500/20 border-r border-amber-500 h-full transition-all duration-300" style={{ width: `${percentage}%` }}></div>
-                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-700">{count} members</span>
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-100 p-6 rounded-2xl shadow-sm">
-          <h4 className="text-sm font-bold text-slate-800 border-b border-slate-50 pb-3 mb-4">🧬 Y-DNA / mtDNA Haplogroup Coverage</h4>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            <div>
-              <h5 className="text-xs font-bold text-blue-700 mb-2 uppercase tracking-wide">Y-DNA Haplogroups (Patrilineal)</h5>
-              {Object.keys(stats.yHaplogroups).length === 0 ? (
-                <p className="text-xs text-slate-400">No patrilineal genetic samples registered.</p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {Object.entries(stats.yHaplogroups).map(([haplo, count]) => (
-                    <div key={haplo} className="flex justify-between py-2 text-xs font-medium text-slate-700">
-                      <span className="font-mono bg-blue-50 text-blue-800 px-2 py-0.5 rounded font-bold">{haplo}</span>
-                      <span>{count} occurrences</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div>
-              <h5 className="text-xs font-bold text-rose-700 mb-2 uppercase tracking-wide">mtDNA Haplogroups (Matrilineal)</h5>
-              {Object.keys(stats.mtHaplogroups).length === 0 ? (
-                <p className="text-xs text-slate-400">No matrilineal genetic samples registered.</p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {Object.entries(stats.mtHaplogroups).map(([haplo, count]) => (
-                    <div key={haplo} className="flex justify-between py-2 text-xs font-medium text-slate-700">
-                      <span className="font-mono bg-rose-50 text-rose-800 px-2 py-0.5 rounded font-bold">{haplo}</span>
-                      <span>{count} occurrences</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  const getMigrationTimeline = () => {
-    const events: any[] = [];
-    const isZh = language === "zh";
-    persons.forEach((p) => {
-      const name = `${p.surname || ""}${p.givenName || ""}`;
-      const genNum = p.generationNumber || 1;
-      
-      if (p.birthPlace) {
-        const birthYear = p.birthDate ? parseInt(p.birthDate.split("-")[0]) : null;
-        events.push({
-          person: p,
-          name,
-          genNum,
-          type: "birth",
-          label: isZh ? "出生落户" : "Birth & Nesting",
-          place: p.birthPlace,
-          year: birthYear,
-          dateDesc: p.birthDate || (isZh ? "生平日期不详" : "Date Unknown")
-        });
-      }
-      if (p.deathPlace) {
-        const deathYear = p.deathDate ? parseInt(p.deathDate.split("-")[0]) : null;
-        events.push({
-          person: p,
-          name,
-          genNum,
-          type: "death",
-          label: isZh ? "寿终安葬" : "Decease",
-          place: p.deathPlace,
-          year: deathYear,
-          dateDesc: p.deathDate || (isZh ? "生平日期不详" : "Date Unknown")
-        });
-      }
-    });
-
-    return events.sort((a, b) => {
-      if (a.year === null && b.year === null) return 0;
-      if (a.year === null) return 1;
-      if (b.year === null) return -1;
-      return a.year - b.year;
-    });
-  };
-
-  const renderMigrationTab = () => {
-    const timeline = getMigrationTimeline();
-    const isZh = language === "zh";
-    if (timeline.length === 0) {
-      return (
-        <div className="text-center py-16 text-slate-400 bg-white border border-slate-100 rounded-2xl shadow-sm">
-          <span className="text-4xl block mb-2">🗺️</span>
-          <p className="font-bold text-slate-600">
-            {isZh ? "无已登记的地理位置事件" : "No Place Events Registered"}
-          </p>
-          <p className="text-xs mt-1">
-            {isZh ? "为宗亲添加“出生地”或“安葬常住地”以生成轨迹时空轴。" : "Add birth places or death places to family members to trace migrations."}
-          </p>
-        </div>
-      );
-    }
-
-    return (
-      <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-sm animate-fadeIn">
-        <div className="border-b border-slate-100 pb-3 mb-6">
-          <h4 className="text-lg font-bold text-slate-800">
-            {isZh ? "🗺️ 宗族时空迁徙地缘轨迹轴" : "🗺️ Clan Migration & Geolocation Timeline"}
-          </h4>
-          <p className="text-xs text-slate-400 mt-1">
-            {isZh ? "按代际时间先后顺序排列展示先祖及家族成员生平足迹迁徙轨迹。" : "Chronological record of family migration points parsed across generations."}
-          </p>
-        </div>
-        <div className="relative border-l border-slate-200 ml-4 pl-6 space-y-8 py-2">
-          {timeline.map((evt, idx) => {
-            return (
-              <div key={idx} className="relative group">
-                <span className="absolute -left-[31px] top-1 bg-white border-2 border-amber-600 rounded-full w-4.5 h-4.5 flex items-center justify-center shadow-sm group-hover:bg-amber-600 transition-colors">
-                  <span className="w-1.5 h-1.5 bg-amber-600 rounded-full group-hover:bg-white transition-colors"></span>
-                </span>
-                
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <span className="text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-100">
-                      {isZh ? `第 ${evt.genNum} 世` : `Gen ${evt.genNum}`} &bull; {evt.year ? `${evt.year} ${isZh ? "年" : "AD"}` : (isZh ? "生卒年份详考" : "Year Unknown")}
-                    </span>
-                    <h5 className="font-serif font-extrabold text-slate-900 text-base mt-2 flex items-center gap-2">
-                      <Link href={`/projects/${project.id}/persons/${evt.person.id}`} className="hover:underline text-slate-900 hover:text-amber-800 transition-colors">
-                        {evt.name}
-                      </Link>
-                      <span className="text-xs font-semibold text-slate-400 font-sans">({evt.label})</span>
-                    </h5>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-[#faf8f5] text-slate-700 border border-slate-100">
-                      📍 {evt.place}
-                    </span>
-                  </div>
-                </div>
-                <p className="text-xs text-slate-400 mt-1 font-mono">
-                  {isZh ? "生卒记述：" : "Date detail: "} {evt.dateDesc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
       </div>
     );
   };
@@ -1306,33 +940,34 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-6">
           <div className="flex justify-between items-center border-b border-slate-100 pb-3 mb-6">
             <h3 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-              📜 {t("sourcesTitle")}
+              {t("sourcesTitle")}
             </h3>
-            {isOwner && (
+            {canEdit && (
               <button
-                onClick={() => setIsCreatingSource(true)}
+                onClick={() => {setFailure("");setIsCreatingSource(true);}}
                 className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-bold text-xs shadow-md hover:shadow-lg transition-all"
               >
-                ➕ {t("addSource")}
+                {t("addSource")}
               </button>
             )}
           </div>
 
           {isCreatingSource && (
             <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
-              <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+              <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-y-auto max-h-[90dvh]">
                 <div className="bg-slate-900 text-white p-5 flex justify-between items-center">
-                  <h4 className="font-bold text-sm">📜 {t("addSource")}</h4>
+                  <h4 className="font-bold text-sm">{t("addSource")}</h4>
                   <button onClick={() => setIsCreatingSource(false)} className="text-slate-400 hover:text-white transition-colors">✕</button>
                 </div>
                 <form onSubmit={handleCreateSource} className="p-6 space-y-4">
+                  {failure && <p role="alert" className="failure">{failure}</p>}
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-bold text-slate-500 uppercase mb-1">{t("sourceTitleLabel")} *</label>
                       <input
                         type="text"
                         required
-                        value={newSourceTitle}
+                        aria-label={t("sourceTitleLabel")} value={newSourceTitle}
                         onChange={(e) => setNewSourceTitle(e.target.value)}
                         className="w-full border border-slate-200 rounded-lg p-2 text-xs focus:ring-1 focus:ring-amber-500 focus:outline-none"
                       />
@@ -1412,7 +1047,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                     <label className="block text-xs font-bold text-slate-500 uppercase mb-1">链接 / URL</label>
                     <input
                       type="text"
-                      value={newSourceUrl}
+                      pattern="https?://.+" value={newSourceUrl}
                       onChange={(e) => setNewSourceUrl(e.target.value)}
                       placeholder="https://..."
                       className="w-full border border-slate-200 rounded-lg p-2 text-xs focus:ring-1 focus:ring-amber-500 focus:outline-none"
@@ -1438,7 +1073,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                       {t("cancel")}
                     </button>
                     <button
-                      type="submit"
+                      type="submit" disabled={saving}
                       className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-bold text-xs shadow-md transition-colors"
                     >
                       {t("save")}
@@ -1451,7 +1086,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
           {sources.length === 0 ? (
             <div className="text-center py-12 text-slate-400">
-              <span className="text-4xl block mb-2">📜</span>
+              <span className="text-4xl block mb-2"></span>
               <p className="font-bold">{language === "zh" ? "暂无文献记录" : "No Sources Registered"}</p>
               <p className="text-xs mt-1">{language === "zh" ? "点击右上角登记宗谱、碑铭等参考文献。" : "Click Register New Source to record historical documents."}</p>
             </div>
@@ -1506,7 +1141,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                     )}
                   </div>
 
-                  {src.url && (
+                  {src.url && /^https?:\/\//i.test(src.url) && (
                     <div className="mt-4 pt-3 border-t border-slate-150/50 flex justify-end">
                       <a
                         href={src.url}
@@ -1514,7 +1149,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                         rel="noreferrer"
                         className="text-xs font-bold text-blue-600 hover:underline flex items-center gap-1"
                       >
-                        🔗 查看引文链接
+                        查看引文链接
                       </a>
                     </div>
                   )}
@@ -1528,124 +1163,38 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
   };
 
   return (
-    <div className="space-y-8 animate-fade-in">
-      {/* Project Header */}
-      <div className="relative bg-[#faf8f5] border border-amber-900/10 p-6 rounded-2xl shadow-sm overflow-hidden">
-        {/* Archival seal overlay style */}
-        <div className="absolute right-6 top-1/2 -translate-y-1/2 text-7xl select-none opacity-[0.03] font-serif" style={{ writingMode: "vertical-rl" }}>
-          開元族譜
-        </div>
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/40">
-              📂 {project.projectType || "FAMILY"} REPOSITORY
-            </span>
-            <h2 className="text-3xl font-serif font-extrabold text-slate-900 mt-2 tracking-tight">
-              {project.name}
-            </h2>
-            <p className="text-slate-500 mt-2 text-base leading-relaxed max-w-3xl">
-              {project.description || t("noProjects")}
-            </p>
-          </div>
+    <div className="project">
+      <div className="project-bar">
+        <div>
+          <Link className="overline" href="/"><ArrowLeft size={15}/>{zh ? "谱书馆" : "Library"}</Link>
+          <h1>{project.name}</h1>
+          <details><summary>{zh ? "谱书简介" : "About this book"}　·　{persons.length} {zh ? "位族人" : "people"}　·　{sources.length} {zh ? "份文献" : "sources"}</summary>
+            <p>{project.description || t("noDescription")}</p>
+          </details>
         </div>
       </div>
-
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2 p-1.5 bg-slate-100/80 rounded-xl border border-slate-200/50 max-w-4xl">
-        <button
-          onClick={() => setActiveTab("list")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "list" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          📂 {t("personListTab")}
-        </button>
-        <button
-          onClick={() => setActiveTab("tree")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "tree" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          🌿 {t("familyTreeTab")}
-        </button>
-        <button
-          onClick={() => setActiveTab("stats")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "stats" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          📊 {language === "zh" ? "数据统计" : "Statistics"}
-        </button>
-        <button
-          onClick={() => setActiveTab("migration")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "migration" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          🗺️ {language === "zh" ? "迁徙历史" : "Migration"}
-        </button>
-        <button
-          onClick={() => setActiveTab("members")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "members" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          👥 {t("membersTab")}
-        </button>
-        <button
-          onClick={() => setActiveTab("tools")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "tools" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          🛠️ {t("dataToolsTab")}
-        </button>
-        <button
-          onClick={() => setActiveTab("sources")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "sources" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          📜 {t("sourcesTitle")}
-        </button>
-        <button
-          onClick={() => setActiveTab("generations")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "generations" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          📖 {t("generationPoemTab")}
-        </button>
-        <button
-          onClick={() => setActiveTab("map")}
-          className={`py-2 px-4 rounded-lg font-bold text-sm transition-all duration-300 ${
-            activeTab === "map" ? "bg-slate-900 text-white shadow-md" : "text-slate-600 hover:text-slate-850 hover:bg-slate-200/50"
-          }`}
-        >
-          🗺️ {t("migrationMapTab")}
-        </button>
-      </div>
-
-      {/* 1. PERSON LIST TAB */}
+      <nav className="tabs" ref={nav} aria-label={zh ? "谱书导航" : "Book navigation"}>
+        {tabs.map(([key,cn,en,Icon]) => <Link key={key} href={pathname+"?tab="+key} scroll={false}
+          onClick={() => setFailure("")} aria-current={key === activeTab ? "page" : undefined}>
+          <Icon size={17}/>{zh ? cn : en}
+        </Link>)}
+      </nav>
+      {failure && <p role="alert" className="failure mb-3">{failure}</p>}
       {activeTab === "list" && (
-        <div className="bg-white border border-slate-200 rounded-lg shadow-sm">
-          <div className="p-6 border-b border-slate-200 flex justify-between items-center">
-            <h3 className="text-lg font-semibold">{t("personListTab")}</h3>
-            <button
-              onClick={() => setIsCreatingPerson(!isCreatingPerson)}
-              className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-md font-medium text-sm transition-colors shadow"
-            >
-              {isCreatingPerson ? t("cancel") : t("addPerson")}
-            </button>
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <div className="catalog-head">
+            <h2>{zh ? "族人名册" : "People"}</h2>
+            {canEdit && <button onClick={() => {setIsCreatingPerson(!isCreatingPerson);setFailure("");}} className="primary">
+              {!isCreatingPerson && <Plus size={16}/>}{isCreatingPerson ? t("cancel") : (zh ? "添加族人" : "Add person")}
+            </button>}
           </div>
-
           {isCreatingPerson && (
             <div className="p-6 border-b border-slate-200 bg-slate-50">
               <form onSubmit={handleCreatePerson} className="space-y-4 max-w-lg">
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">{t("surname")} (Surname)</label>
-                    <input
+                    <label className="block text-sm font-medium text-slate-700 mb-1">{t("surname")}</label>
+                    <input aria-label={t("surname")}
                       type="text"
                       value={newSurname}
                       onChange={(e) => setNewSurname(e.target.value)}
@@ -1653,11 +1202,11 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">{t("givenName")} (Given Name)</label>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">{t("givenName")}</label>
                     <input
                       type="text"
                       required
-                      value={newGivenName}
+                      aria-label={t("givenName")} value={newGivenName}
                       onChange={(e) => setNewGivenName(e.target.value)}
                       className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800"
                     />
@@ -1667,7 +1216,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                   <div>
                     <label className="block text-sm font-medium text-slate-700 mb-1">{t("gender")}</label>
                     <select
-                      value={newGender}
+                      aria-label={t("gender")} value={newGender}
                       onChange={(e) => setNewGender(e.target.value)}
                       className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800"
                     >
@@ -1703,118 +1252,39 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Birth Date (YYYY-MM-DD)</label>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">{t("birthDate")}</label>
                     <input
                       type="text"
                       placeholder="e.g. 1920-05-12"
-                      value={newBirthDate}
+                      aria-label={t("birthDate")} value={newBirthDate}
                       onChange={(e) => setNewBirthDate(e.target.value)}
                       className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800"
                     />
                   </div>
                   {!newIsLiving && (
                     <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">Death Date (YYYY-MM-DD)</label>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">{t("deathDate")}</label>
                       <input
                         type="text"
                         placeholder="e.g. 2005-11-20"
-                        value={newDeathDate}
+                        aria-label={t("deathDate")} value={newDeathDate}
                         onChange={(e) => setNewDeathDate(e.target.value)}
                         className="w-full border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800"
                       />
                     </div>
                   )}
                 </div>
-                <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md font-medium text-sm">
+                <button type="submit" disabled={saving} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md font-medium text-sm">
                   {t("savePerson")}
                 </button>
               </form>
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm border-collapse">
-              <thead className="bg-[#fafafa] border-b border-slate-100 text-slate-500">
-                <tr>
-                  <th className="px-6 py-3.5 font-bold uppercase tracking-wider text-xs">{t("name")}</th>
-                  <th className="px-6 py-3.5 font-bold uppercase tracking-wider text-xs">{t("gender")}</th>
-                  <th className="px-6 py-3.5 font-bold uppercase tracking-wider text-xs">{t("lifetime")}</th>
-                  <th className="px-6 py-3.5 font-bold uppercase tracking-wider text-xs">{t("status")}</th>
-                  <th className="px-6 py-3.5 font-bold uppercase tracking-wider text-xs text-right">{t("actions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {persons.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-6 py-12 text-center text-slate-400 bg-white">
-                      <span className="text-xl">👤</span>
-                      <p className="mt-1">{t("noPersons")}</p>
-                    </td>
-                  </tr>
-                ) : (
-                  persons.map((person) => {
-                    const isMale = person.sex === "MALE" || person.sex === "Male";
-                    const isFemale = person.sex === "FEMALE" || person.sex === "Female";
-                    return (
-                      <tr key={person.id} className="hover:bg-slate-50/70 transition-colors group">
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-3">
-                            {/* Visual avatar with color-coded ring */}
-                            <div className={`w-10 h-10 rounded-full overflow-hidden flex items-center justify-center bg-slate-50 border border-white shadow-sm shrink-0 ring-2 ${
-                              isMale ? "ring-blue-100" : isFemale ? "ring-rose-100" : "ring-slate-100"
-                            }`}>
-                              {person.avatarUrl ? (
-                                <img src={person.avatarUrl} alt="" className="w-full h-full object-cover" />
-                              ) : (
-                                <span className={`text-base font-bold ${
-                                  isMale ? "text-blue-600" : isFemale ? "text-rose-600" : "text-slate-500"
-                                }`}>
-                                  {person.surname ? person.surname[0] : (person.givenName ? person.givenName[0] : "👤")}
-                                </span>
-                              )}
-                            </div>
-                            <div>
-                              <Link href={`/projects/${project.id}/persons/${person.id}`} className="font-serif font-bold text-slate-900 group-hover:text-amber-800 transition-colors hover:underline text-[15px]">
-                                {person.surname ? `${person.surname} ` : ""}{person.givenName || "Unnamed"}
-                              </Link>
-                              <span className="text-[10px] text-slate-400 block mt-0.5 font-mono">{person.generationName || ""} Generation</span>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-6 py-4">
-                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                            isMale ? "bg-blue-50 text-blue-700" : isFemale ? "bg-rose-50 text-rose-700" : "bg-slate-50 text-slate-600"
-                          }`}>
-                            <span>{isMale ? "👨" : isFemale ? "👩" : "👤"}</span>
-                            <span>{isMale ? t("male") : isFemale ? t("female") : t("unknown")}</span>
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 text-slate-600 font-mono text-xs">
-                          📅 {person.birthDate ? person.birthDate : "?"} &mdash; {person.deathDate ? person.deathDate : (person.isLiving ? t("living") : t("deceased"))}
-                        </td>
-                        <td className="px-6 py-4">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold ${
-                            person.isLiving ? "bg-green-50 text-green-700 border border-green-200/40" : "bg-slate-100 text-slate-700"
-                          }`}>
-                            {person.isLiving ? t("living") : t("deceased")}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 text-right">
-                          <Link href={`/projects/${project.id}/persons/${person.id}`} className="inline-flex items-center text-amber-700 hover:text-amber-900 font-bold text-xs group-hover:translate-x-1 transition-transform">
-                            {t("detailsLink")} &rarr;
-                          </Link>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+          <Roster persons={persons} projectId={id} onRoot={showTree}/>
         </div>
       )}
 
-      {/* 2. FAMILY TREE VIEW TAB */}
       {activeTab === "tree" && (
         <div className="space-y-6">
           <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-6 space-y-6 print:hidden">
@@ -1822,8 +1292,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
               <div>
                 <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">{t("rootPerson")}</label>
                 <select
-                  value={rootPersonId}
-                  onChange={(e) => setRootPersonId(e.target.value)}
+                  aria-label={t("rootPerson")} value={rootPersonId}
+                  onChange={(e) => showTree(e.target.value)}
                   className="border border-slate-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-slate-800 text-sm font-medium"
                 >
                   {persons.map((p) => (
@@ -1865,7 +1335,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                     treeSubTab === "verticalTree" ? "bg-white text-red-600 shadow-sm font-bold" : "text-slate-500 hover:text-slate-700"
                   }`}
                 >
-                  🏮 {t("verticalTree")}
+                  {t("verticalTree")}
                 </button>
                 <button
                   onClick={() => setTreeSubTab("verticalRegistry")}
@@ -1873,7 +1343,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                     treeSubTab === "verticalRegistry" ? "bg-white text-red-600 shadow-sm font-bold" : "text-slate-500 hover:text-slate-700"
                   }`}
                 >
-                  📜 {t("verticalRegistry")}
+                  {t("verticalRegistry")}
                 </button>
                 <button
                   onClick={() => setTreeSubTab("fanChart")}
@@ -1905,7 +1375,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">{t("generationStart")} (Min Gen)</label>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">{t("generationStart")}</label>
                   <input
                     type="number"
                     min={1}
@@ -1917,7 +1387,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">{t("generationEnd")} (Max Gen)</label>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">{t("generationEnd")}</label>
                   <input
                     type="number"
                     min={minGen}
@@ -1936,31 +1406,31 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                       onChange={(e) => setExcludeLiving(e.target.checked)}
                       className="rounded border-slate-300 text-red-600 focus:ring-red-500"
                     />
-                    <span>🛡️ {t("excludeLiving")}</span>
+                    <span><ShieldCheck size={15}/> {t("excludeLiving")}</span>
                   </label>
                   
                   <button
                     onClick={() => window.print()}
                     className="w-full bg-red-700 hover:bg-red-800 text-white font-semibold text-xs py-1.5 px-3 rounded shadow transition-colors flex items-center justify-center gap-1.5"
                   >
-                    🖨️ {t("printLayout")}
+                    <Printer size={15}/> {t("printLayout")}
                   </button>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-6 min-h-[400px]">
+          <div className="tree-panel bg-white border border-slate-200 rounded-lg shadow-sm p-6 min-h-[400px]">
             {persons.length === 0 ? (
-              <div className="p-12 text-center text-slate-400">Add individuals in Person List tab to see trees.</div>
+              <div className="p-12 text-center text-slate-400">{zh?"谱书尚未收录人物。":"Add people to start a tree."}</div>
             ) : (
               <>
                 {treeSubTab === "descendant" && (
                   <div className="space-y-4">
-                    <h4 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">Descendants Output</h4>
+                    <h4 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">{zh?"后代世系":"Descendants"}</h4>
                     <div className="border border-slate-100 rounded-lg p-4 bg-slate-50/50">
                       {persons.find((p) => p.id === rootPersonId) ? (
-                        renderDescendantNode(persons.find((p) => p.id === rootPersonId))
+                        renderDescendantNode(byId.get(rootPersonId)!)
                       ) : (
                         <div className="text-slate-400 italic">Select a Root Person above.</div>
                       )}
@@ -2050,10 +1520,10 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                         }
                       }
                     `}} />
-                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">🏮 苏式行序世系图 (Su-Style Vertical Pedigree Chart)</h4>
+                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">苏式行序世系图 (Su-Style Vertical Pedigree Chart)</h4>
                     <div id="print-pedigree-container" className="p-6 border border-red-200/50 rounded-lg bg-[#faf6ee] overflow-x-auto flex flex-row-reverse justify-center min-h-[450px]">
                       {persons.find((p) => p.id === (selectedBranchId || rootPersonId)) ? (
-                        renderVerticalTreeNode(persons.find((p) => p.id === (selectedBranchId || rootPersonId)))
+                        renderVerticalTreeNode(byId.get(selectedBranchId || rootPersonId)!)
                       ) : (
                         <div className="text-slate-400 italic">Select a Branch Founder or Root Person.</div>
                       )}
@@ -2088,7 +1558,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                         }
                       }
                     `}} />
-                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">📜 欧式房志世系记 (Ou-Style Vertical Pedigree Text Registry)</h4>
+                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">欧式房志世系记 (Ou-Style Vertical Pedigree Text Registry)</h4>
                     <div id="print-pedigree-container" className="p-0 border border-red-200/50 rounded-lg overflow-hidden">
                       {renderVerticalRegistry()}
                     </div>
@@ -2148,19 +1618,19 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                     <option value="ADMIN">{t("roleAdmin")}</option>
                   </select>
                 </div>
-                <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md font-medium text-sm">
+                <button type="submit" disabled={saving} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md font-medium text-sm">
                   {t("addMember")}
                 </button>
               </form>
             </div>
           )}
 
-          <div className="p-0">
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
                   <th className="px-6 py-3 font-medium text-slate-500">{t("memberUsername")}</th>
-                  <th className="px-6 py-3 font-medium text-slate-500">{t("emailLabel")}</th>
+                  {isOwner && <th className="px-6 py-3 font-medium text-slate-500">{t("emailLabel")}</th>}
                   <th className="px-6 py-3 font-medium text-slate-500">{t("projectRole")}</th>
                   {isOwner && <th className="px-6 py-3 font-medium text-slate-500 text-right">{t("actions")}</th>}
                 </tr>
@@ -2168,7 +1638,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
               <tbody className="divide-y divide-slate-200">
                 {members.length === 0 ? (
                   <tr>
-                    <td colSpan={isOwner ? 4 : 3} className="px-6 py-12 text-center text-slate-500">
+                    <td colSpan={isOwner ? 4 : 2} className="px-6 py-12 text-center text-slate-500">
                       {t("noMembers")}
                     </td>
                   </tr>
@@ -2176,7 +1646,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                   members.map((member) => (
                     <tr key={member.id} className="hover:bg-slate-50">
                       <td className="px-6 py-4 font-semibold text-slate-900">{member.user?.username || "Unknown User"}</td>
-                      <td className="px-6 py-4 text-slate-600">{member.user?.email || "N/A"}</td>
+                      {isOwner && <td className="px-6 py-4 text-slate-600">{member.user?.email || "N/A"}</td>}
                       <td className="px-6 py-4">
                         {isOwner && member.userId !== project.ownerId ? (
                           <select
@@ -2224,401 +1694,31 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         </div>
       )}
 
-      {/* 4. DATA TOOLS TAB */}
-      {activeTab === "tools" && (
-        <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-6">
-            <h3 className="text-xl font-bold text-slate-900 border-b border-slate-100 pb-3 mb-6 flex items-center gap-2">
-              ⚙️ {t("dataToolsTitle")}
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              {/* GEDCOM Import */}
-              <div className="p-6 border border-slate-200 rounded-lg bg-slate-50 flex flex-col justify-between space-y-4">
-                <div>
-                  <h4 className="font-semibold text-slate-950 text-base">📤 {t("gedcomImportTitle")}</h4>
-                  <p className="text-slate-500 text-xs mt-1.5">{t("gedcomImportDesc")}</p>
-                  
-                  {importStatus.text && (
-                    <p className={`p-2.5 rounded text-xs font-semibold border mt-3 ${
-                      importStatus.isError ? "bg-red-50 border-red-200 text-red-700" : "bg-green-50 border-green-200 text-green-700"
-                    }`}>
-                      {importStatus.text}
-                    </p>
-                  )}
-
-                  <form onSubmit={handleGedcomImport} className="mt-4 space-y-3">
-                    <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-lg p-5 cursor-pointer bg-white hover:bg-slate-50 transition-colors">
-                      <span className="text-2xl mb-1">📄</span>
-                      <span className="text-xs font-medium text-slate-600 text-center">{gedcomFile ? gedcomFile.name : t("clickToUpload")}</span>
-                      <input
-                        type="file"
-                        accept=".ged"
-                        required
-                        className="hidden"
-                        onChange={(e) => setGedcomFile(e.target.files?.[0] || null)}
-                      />
-                    </label>
-                    {gedcomFile && (
-                      <button
-                        type="submit"
-                        disabled={importStatus.loading}
-                        className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-md font-semibold text-xs transition-colors shadow"
-                      >
-                        {importStatus.loading ? t("importing") : t("add")}
-                      </button>
-                    )}
-                  </form>
-                </div>
-              </div>
-
-              {/* GEDCOM & GraphML Export */}
-              <div className="p-6 border border-slate-200 rounded-lg bg-slate-50 flex flex-col justify-between space-y-4">
-                <div>
-                  <h4 className="font-semibold text-slate-950 text-base">📥 {t("gedcomExportTitle")} / GraphML</h4>
-                  <p className="text-slate-500 text-xs mt-1.5">{t("gedcomExportDesc")}</p>
-                </div>
-                <div className="space-y-3">
-                  <button
-                    onClick={handleExportGedcom}
-                    className="w-full flex items-center justify-center space-x-2 bg-slate-900 hover:bg-slate-800 text-white py-2 rounded-md font-semibold text-xs transition-colors shadow"
-                  >
-                    <span>📥</span>
-                    <span>{t("downloadGedcom")}</span>
-                  </button>
-                  <button
-                    onClick={handleExportGraphml}
-                    className="w-full flex items-center justify-center space-x-2 bg-slate-900 hover:bg-slate-800 text-white py-2 rounded-md font-semibold text-xs transition-colors shadow"
-                  >
-                    <span>📊</span>
-                    <span>{t("downloadGraphml")}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* JSON/CSV backups */}
-              <div className="p-6 border border-slate-200 rounded-lg bg-slate-50 flex flex-col justify-between space-y-4 md:col-span-2">
-                <div>
-                  <h4 className="font-semibold text-slate-950 text-base">💾 {t("backupTitle")}</h4>
-                  <p className="text-slate-500 text-xs mt-1.5">{t("backupDesc")}</p>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-4">
-                  <button
-                    onClick={handleExportJson}
-                    className="flex-1 flex items-center justify-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-md font-semibold text-xs transition-colors shadow"
-                  >
-                    <span>💾</span>
-                    <span>{t("downloadJson")}</span>
-                  </button>
-                  <button
-                    onClick={handleExportCsv}
-                    className="flex-1 flex items-center justify-center space-x-2 bg-green-600 hover:bg-green-700 text-white py-2.5 rounded-md font-semibold text-xs transition-colors shadow"
-                  >
-                    <span>📊</span>
-                    <span>{t("downloadCsv")}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 5. STATISTICS TAB */}
-      {activeTab === "stats" && renderStatsTab()}
-
-      {/* 6. MIGRATION TIMELINE TAB */}
-      {activeTab === "migration" && renderMigrationTab()}
-
-      {/* 7. HISTORICAL SOURCES TAB */}
+      {activeTab === "tools" && <div className="grid md:grid-cols-2 gap-5">
+        <section className="p-6 border border-slate-200 rounded-xl bg-white space-y-4">
+          <h2 className="flex items-center gap-2 text-xl font-serif font-bold"><Download size={19}/>{zh?"导出谱书":"Export"}</h2>
+          <p className="text-sm text-slate-600">{zh?"仅导出当前谱书。跨谱关系不随单谱导出。请妥善保管含个人信息的文件。":"Exports exclude links to other books. Keep downloaded files private."}</p>
+          {[["gedcom/export","ged","GEDCOM"],["export/graphml","graphml","GraphML"],["export/json","json",zh?"谱书资料 JSON":"Records JSON"],["export/csv/persons","csv",zh?"族人 CSV":"People CSV"],["export/csv/relations","relations.csv",zh?"亲缘关系 CSV":"Relationships CSV"]].map(([path,ext,label]) =>
+            <button className="secondary w-full" key={path} onClick={()=>download(path,ext)}><FileText size={16}/>{label}</button>)}
+        </section>
+        <section className="p-6 border border-slate-200 rounded-xl bg-white space-y-4">
+          <h2 className="flex items-center gap-2 text-xl font-serif font-bold"><Upload size={19}/>{zh?"导入资料":"Import"}</h2>
+          {!canEdit ? <p>{zh?"编辑者可以导入资料。":"Editor access required."}</p> :
+          <form onSubmit={handleGedcomImport} className="space-y-4">
+            <p className="text-sm text-slate-600">{zh?"使用 GEDCOM 文件或本站导出的 JSON，最大 5 MB。导入前建议先导出一份现有资料。":"Use a GEDCOM or openZupu JSON file up to 5 MB. Export your records first."}</p>
+            <input className="block max-w-full text-sm file:mr-4 file:bg-[#eef2eb] file:p-3 file:rounded-lg" type="file" accept=".ged,.gedcom,.json" aria-label={zh?"选择导入文件":"Import file"} required onChange={e=>setGedcomFile(e.target.files?.[0]??null)}/>
+            <button className="primary" disabled={importStatus.loading || !gedcomFile}>{zh?"开始导入":"Import"}</button>
+            <p role="status" className={importStatus.isError?"failure":""}>{importStatus.text}</p>
+          </form>}
+        </section>
+      </div>}
+      {activeTab === "stats" && <Statistics persons={persons} projectId={id}/>}
+      {activeTab === "migration" && <Timeline persons={persons} projectId={id}/>}
       {activeTab === "sources" && renderSourcesTab()}
-
-      {/* 8. GENERATION POEM & ZIP-BEI ANALYZER TAB */}
-      {activeTab === "generations" && renderGenerationPoemTab()}
-
-      {/* 9. GEOSPATIAL MIGRATION MAP TAB */}
-      {activeTab === "map" && renderMigrationMapTab()}
+      {activeTab === "generations" && <GenerationPanel projectId={id} persons={persons} relations={relations} generations={generations} canEdit={canEdit} onSaved={setGenerations}/>}
+      {activeTab === "map" && <MigrationMap persons={persons} places={[]} branches={branches}/>}
     </div>
   );
-
-  function renderGenerationPoemTab() {
-    return (
-      <div className="space-y-6 font-serif">
-        <div className="bg-[#faf8f5]/85 border border-amber-900/10 rounded-2xl p-6 relative overflow-hidden shadow-sm">
-          <div className="absolute inset-2 border border-dashed border-amber-900/10 pointer-events-none rounded-xl"></div>
-          
-          <div className="relative z-10 space-y-4">
-            <div className="border-b border-amber-900/15 pb-4">
-              <h3 className="text-lg font-bold text-amber-900 flex items-center gap-2">
-                📖 宗族字辈昭穆诗 (Zi-Bei Generation Poem)
-              </h3>
-              <p className="text-[10px] text-slate-500 font-sans mt-0.5">
-                字辈（又称昭穆、派语）用于规范家族世代命名。系统将根据字辈诗自动提取并推导每一代对应的辈字。
-              </p>
-            </div>
-
-            <form onSubmit={handleGenerateGenerations} className="space-y-4 font-sans text-slate-800">
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">
-                  录入字辈诗 (可使用空格或标点分隔)
-                </label>
-                <input
-                  type="text"
-                  value={poemInput}
-                  onChange={(e) => setPoemInput(e.target.value)}
-                  placeholder="例：守 浩 绍 中 德 承 先 启 后 贤"
-                  className="w-full border border-slate-200 rounded-lg p-3 text-sm focus:ring-1 focus:ring-amber-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  className="bg-amber-800 hover:bg-amber-900 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-md transition-all flex items-center gap-1"
-                >
-                  ⚙️ 解析并更新世代字辈
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRunValidation}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-md transition-all flex items-center gap-1"
-                >
-                  🔍 开始智能校验 (Smart Scan)
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        {/* Validator Scanner Card */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs font-sans text-slate-800">
-          <h4 className="font-bold text-sm text-slate-900 flex items-center gap-1.5 border-b pb-3 mb-4">
-            🛡️ 字辈与代际一致性校验结果 (Validation Log)
-          </h4>
-
-          {validationResults.length === 0 ? (
-            <div className="bg-emerald-50 border border-emerald-250 text-emerald-800 rounded-xl p-4 flex items-center gap-3">
-              <span className="text-xl">✅</span>
-              <div>
-                <p className="font-bold text-xs">校验通过</p>
-                <p className="text-[10px] text-emerald-600 mt-0.5">未检测到任何辈字脱轨、同胞世代冲突或代际断链现象。</p>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3 max-h-[300px] overflow-y-auto">
-              <p className="text-xs text-rose-600 font-bold mb-1">⚠️ 扫描发现 {validationResults.length} 处代际或辈字异常：</p>
-              {validationResults.map((r, idx) => (
-                <div
-                  key={idx}
-                  className={`border rounded-xl p-3 text-xs flex justify-between items-start gap-4 ${
-                    r.severity === "HIGH"
-                      ? "bg-rose-50/50 border-rose-200 text-rose-900"
-                      : "bg-amber-50/50 border-amber-200 text-amber-900"
-                  }`}
-                >
-                  <div className="space-y-1">
-                    <span className={`inline-block font-mono font-bold text-[9px] px-1.5 py-0.5 rounded uppercase ${
-                      r.severity === "HIGH" ? "bg-rose-200 text-rose-800" : "bg-amber-200 text-amber-800"
-                    }`}>
-                      {r.severity}
-                    </span>
-                    <p className="font-medium mt-1">{r.message}</p>
-                    <p className="text-[10px] text-slate-500 italic">💡 解决方案: {r.fixSuggestion}</p>
-                  </div>
-                  {r.person && (
-                    <Link
-                      href={`/projects/${unwrappedParams.id}/persons/${r.person.id}`}
-                      className="bg-white border border-slate-200 hover:bg-slate-50 px-2 py-1 rounded font-bold text-[10px] text-slate-700 shadow-xs transition-colors shrink-0"
-                    >
-                      转到编辑
-                    </Link>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Generation Characters Table */}
-        {generations.length > 0 && (
-          <div className="bg-[#faf8f5]/50 border border-amber-900/10 rounded-2xl p-6 relative overflow-hidden shadow-xs">
-            <h4 className="font-bold text-sm text-amber-900 flex items-center gap-1.5 border-b border-amber-900/10 pb-3 mb-4">
-              📋 世代辈序对照表 (Generation Sequences)
-            </h4>
-            <div className="grid grid-cols-2 sm:grid-cols-5 md:grid-cols-8 gap-3">
-              {generations
-                .sort((a, b) => a.generationNumber - b.generationNumber)
-                .map((g) => (
-                  <div
-                    key={g.id}
-                    className="bg-white border border-amber-900/10 rounded-xl p-3 text-center shadow-xs flex flex-col justify-center items-center"
-                  >
-                    <span className="text-[10px] text-slate-400 font-sans">第 {g.generationNumber} 世</span>
-                    <span className="text-xl font-bold text-amber-950 font-serif mt-1">{g.character}</span>
-                  </div>
-                ))}
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  function renderMigrationMapTab() {
-    return (
-      <div className="space-y-4">
-        {/* Render interactive sepia dynamic map overlay */}
-        <MigrationMap
-          persons={persons}
-          places={places}
-          branches={branches}
-        />
-      </div>
-    );
-  }
-
-  // --- Handlers for V1.8 Generation Poem ---
-  const handleGenerateGenerations = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!poemInput.trim()) return;
-    try {
-      // 1. Delete all existing generations for this project
-      for (const g of generations) {
-        await apiFetch(`/generations/${g.id}`, { method: "DELETE" });
-      }
-
-      // 2. Parse poem characters
-      const chars = poemInput.replace(/[\s,，.。;；\n]/g, "").split("");
-
-      // 3. Create generations in database
-      for (let i = 0; i < chars.length; i++) {
-        await apiFetch("/generations", {
-          method: "POST",
-          body: JSON.stringify({
-            projectId: unwrappedParams.id,
-            generationNumber: i + 1,
-            character: chars[i],
-            poem: poemInput.trim(),
-            notes: `Auto-parsed from Generation Poem`,
-          }),
-        });
-      }
-
-      // Reload
-      fetchProjectData();
-    } catch (err) {
-      console.error("Error generating generations:", err);
-    }
-  };
-
-  const handleRunValidation = () => {
-    setIsValidating(true);
-    const anomalies: any[] = [];
-
-    // 1. Character mismatches
-    persons.forEach((p) => {
-      if (p.generationNumber) {
-        const expectedGen = generations.find((g) => g.generationNumber === p.generationNumber);
-        if (expectedGen) {
-          const expectedChar = expectedGen.character;
-
-          // Check generationCharacter
-          if (p.generationCharacter && p.generationCharacter !== expectedChar) {
-            anomalies.push({
-              type: "CHARACTER_MISMATCH",
-              severity: "HIGH",
-              person: p,
-              message: `${p.surname || ""}${p.givenName || ""} (第${p.generationNumber}世) 录入的字辈字为 "${p.generationCharacter}"，但根据字辈诗，该代字辈应为 "${expectedChar}"。`,
-              fixSuggestion: `建议将字辈修改为 "${expectedChar}"`,
-            });
-          }
-
-          // Check if givenName contains or starts with expected character
-          if (p.givenName && !p.givenName.includes(expectedChar)) {
-            anomalies.push({
-              type: "GIVEN_NAME_MISMATCH",
-              severity: "MEDIUM",
-              person: p,
-              message: `${p.surname || ""}${p.givenName || ""} (第${p.generationNumber}世) 名字中未包含该代字辈字 "${expectedChar}"。`,
-              fixSuggestion: `请核对名字是否录入正确，或确认是否未使用字辈命名。`,
-            });
-          }
-        }
-      }
-    });
-
-    // 2. Sibling inconsistency
-    const parentToChildren: Record<string, string[]> = {};
-    relations.forEach((r) => {
-      if (r.relationType === "BIOLOGICAL_FATHER_OF" || r.relationType === "BIOLOGICAL_MOTHER_OF") {
-        const parentId = r.fromPersonId;
-        const childId = r.toPersonId;
-        if (!parentToChildren[parentId]) {
-          parentToChildren[parentId] = [];
-        }
-        if (!parentToChildren[parentId].includes(childId)) {
-          parentToChildren[parentId].push(childId);
-        }
-      }
-    });
-
-    Object.entries(parentToChildren).forEach(([parentId, childIds]) => {
-      if (childIds.length > 1) {
-        const siblingPersons = childIds
-          .map((cid) => persons.find((pe) => pe.id === cid))
-          .filter(Boolean);
-
-        const parentName = persons.find((pe) => pe.id === parentId);
-        const parentNameText = parentName ? `${parentName.surname || ""}${parentName.givenName || ""}` : "未知先祖";
-
-        const genNumbers = siblingPersons.map((sp) => sp.generationNumber).filter((gn) => gn !== undefined && gn !== null);
-        const genChars = siblingPersons.map((sp) => sp.generationCharacter).filter(Boolean);
-
-        const uniqueGenNums = Array.from(new Set(genNumbers));
-        if (uniqueGenNums.length > 1) {
-          anomalies.push({
-            type: "SIBLING_GEN_INCONSISTENCY",
-            severity: "HIGH",
-            message: `先祖【${parentNameText}】的后代（同胞兄弟姐妹）录入世代数不一致：${siblingPersons.map((sp) => `${sp.surname || ""}${sp.givenName || ""}(第${sp.generationNumber || "未知"}世)`).join("、")}。`,
-            fixSuggestion: `同胞兄弟姐妹应当属于同一世代，请核实并统一世代数。`,
-          });
-        }
-
-        const uniqueGenChars = Array.from(new Set(genChars));
-        if (uniqueGenChars.length > 1) {
-          anomalies.push({
-            type: "SIBLING_CHAR_INCONSISTENCY",
-            severity: "MEDIUM",
-            message: `先祖【${parentNameText}】的后代中，录入的字辈字不一致：${siblingPersons.map((sp) => `${sp.surname || ""}${sp.givenName || ""}(${sp.generationCharacter || "无"})`).join("、")}。`,
-            fixSuggestion: `请核对是否有人名辈字录入错误或未使用统一字辈。`,
-          });
-        }
-      }
-    });
-
-    // 3. Generation gaps
-    relations.forEach((r) => {
-      if (r.relationType === "BIOLOGICAL_FATHER_OF" || r.relationType === "BIOLOGICAL_MOTHER_OF") {
-        const parent = persons.find((pe) => pe.id === r.fromPersonId);
-        const child = persons.find((pe) => pe.id === r.toPersonId);
-
-        if (parent && child && parent.generationNumber && child.generationNumber) {
-          const diff = child.generationNumber - parent.generationNumber;
-          if (diff !== 1) {
-            anomalies.push({
-              type: "GENERATION_GAP",
-              severity: "HIGH",
-              message: `父/母子世系代数错位：先祖【${parent.surname || ""}${parent.givenName || ""}】(第${parent.generationNumber}世) 与其子女【${child.surname || ""}${child.givenName || ""}】(第${child.generationNumber}世) 代数相差为 ${diff} 代（标准应相差 1 代）。`,
-              fixSuggestion: `请核实两人的世代代数录入是否准确。`,
-            });
-          }
-        }
-      }
-    });
-
-    setValidationResults(anomalies);
-    setIsValidating(false);
-  };
 }
 
 export default function ProjectDetails(props: { params: Promise<{ id: string }> }) {

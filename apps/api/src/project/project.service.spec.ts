@@ -14,6 +14,7 @@ describe('ProjectService', () => {
           provide: PrismaService,
           useValue: {
             project: {
+              findMany: jest.fn(),
               findUnique: jest.fn(),
             },
             projectMember: {
@@ -26,6 +27,19 @@ describe('ProjectService', () => {
 
     service = module.get<ProjectService>(ProjectService);
     prisma = module.get<PrismaService>(PrismaService);
+  });
+
+  it.each([true, false])('returns scoped dashboard counts (admin=%s)', async (admin) => {
+    await service.findAll('me', admin);
+    expect(prisma.project.findMany).toHaveBeenCalledWith({
+      where: admin ? undefined : {
+        OR: [{ ownerId: 'me' }, { members: { some: { userId: 'me' } } }],
+      },
+      include: {
+        _count: { select: { persons: true, sources: true, kinshipRelations: true } },
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+    });
   });
 
   describe('checkProjectAccess', () => {

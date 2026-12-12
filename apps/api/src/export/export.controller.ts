@@ -15,6 +15,8 @@ import type { Response } from 'express';
 
 import { ImportJsonDto } from './dto/import-json.dto';
 
+type AuthenticatedRequest = { user: { userId: string; role: string } };
+
 @Controller('projects/:projectId/export')
 export class ExportController {
   constructor(
@@ -27,13 +29,14 @@ export class ExportController {
   async exportGraphML(
     @Param('projectId') projectId: string,
     @Res() res: Response,
-    @Request() req: any,
+    @Request() req: AuthenticatedRequest,
   ) {
-    await this.projectService.checkProjectAccess(
-      projectId,
-      req.user.userId,
-      'VIEWER',
-    );
+    if (req.user.role !== 'ADMIN')
+      await this.projectService.checkProjectAccess(
+        projectId,
+        req.user.userId,
+        'VIEWER',
+      );
     const xml = await this.exportService.exportGraphML(projectId);
     res.setHeader('Content-Type', 'application/xml');
     res.setHeader(
@@ -45,12 +48,16 @@ export class ExportController {
 
   @Get('json')
   @UseGuards(AuthGuard('jwt'))
-  async exportJson(@Param('projectId') projectId: string, @Request() req: any) {
-    await this.projectService.checkProjectAccess(
-      projectId,
-      req.user.userId,
-      'VIEWER',
-    );
+  async exportJson(
+    @Param('projectId') projectId: string,
+    @Request() req: AuthenticatedRequest,
+  ) {
+    if (req.user.role !== 'ADMIN')
+      await this.projectService.checkProjectAccess(
+        projectId,
+        req.user.userId,
+        'VIEWER',
+      );
     return this.exportService.exportJson(projectId);
   }
 
@@ -59,13 +66,14 @@ export class ExportController {
   async importJson(
     @Param('projectId') projectId: string,
     @Body() data: ImportJsonDto,
-    @Request() req: any,
+    @Request() req: AuthenticatedRequest,
   ) {
-    await this.projectService.checkProjectAccess(
-      projectId,
-      req.user.userId,
-      'EDITOR',
-    );
+    if (req.user.role !== 'ADMIN')
+      await this.projectService.checkProjectAccess(
+        projectId,
+        req.user.userId,
+        'EDITOR',
+      );
     return this.exportService.importJson(projectId, data);
   }
 
@@ -75,13 +83,14 @@ export class ExportController {
     @Param('projectId') projectId: string,
     @Param('type') type: 'persons' | 'relations',
     @Res() res: Response,
-    @Request() req: any,
+    @Request() req: AuthenticatedRequest,
   ) {
-    await this.projectService.checkProjectAccess(
-      projectId,
-      req.user.userId,
-      'VIEWER',
-    );
+    if (req.user.role !== 'ADMIN')
+      await this.projectService.checkProjectAccess(
+        projectId,
+        req.user.userId,
+        'VIEWER',
+      );
     const csv = await this.exportService.exportCsv(projectId, type);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${type}.csv"`);

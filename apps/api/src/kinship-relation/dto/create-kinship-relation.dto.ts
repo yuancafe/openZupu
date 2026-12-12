@@ -1,4 +1,11 @@
-import { IsString, IsOptional, IsNumber } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsNumber,
+  Max,
+  Min,
+  Matches,
+} from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateKinshipRelationDto {
@@ -16,6 +23,7 @@ export class CreateKinshipRelationDto {
 
   @ApiProperty()
   @IsString()
+  @Matches(/^[A-Z_]+$/)
   relationType: string;
 
   @ApiProperty({ required: false })
@@ -41,6 +49,8 @@ export class CreateKinshipRelationDto {
   @ApiProperty({ required: false })
   @IsOptional()
   @IsNumber()
+  @Min(0)
+  @Max(1)
   confidence?: number;
 
   @ApiProperty({ required: false })

@@ -1,5 +1,5 @@
 "use client";
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useSyncExternalStore } from "react";
 
 type Language = "zh" | "en";
 
@@ -516,18 +516,23 @@ interface LanguageContextProps {
 
 const LanguageContext = createContext<LanguageContextProps | undefined>(undefined);
 
-export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [language, setLanguageState] = useState<Language>("zh");
+function subscribeLanguage(notify: () => void) {
+  window.addEventListener("languagechange", notify);
+  window.addEventListener("storage", notify);
+  return () => {
+    window.removeEventListener("languagechange", notify);
+    window.removeEventListener("storage", notify);
+  };
+}
 
-  useEffect(() => {
-    const saved = localStorage.getItem("language") as Language;
-    if (saved === "zh" || saved === "en") {
-      setLanguageState(saved);
-    }
-  }, []);
+export function LanguageProvider({ children }: { children: React.ReactNode }) {
+  const language = useSyncExternalStore<Language>(
+    subscribeLanguage,
+    () => localStorage.getItem("language") === "en" ? "en" : "zh",
+    () => "zh",
+  );
 
   const setLanguage = (lang: Language) => {
-    setLanguageState(lang);
     localStorage.setItem("language", lang);
     // Dispatch global event so non-react or external handlers can synchronize
     window.dispatchEvent(new Event("languagechange"));

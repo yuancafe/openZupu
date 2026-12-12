@@ -10,8 +10,10 @@ export class EvidenceService {
     return this.prisma.evidence.create({ data });
   }
 
-  async findAll() {
-    return this.prisma.evidence.findMany();
+  async findAll(projectId?: string, sourceId?: string) {
+    return this.prisma.evidence.findMany({
+      where: { sourceId, source: projectId ? { projectId } : undefined },
+    });
   }
 
   async findOne(id: string) {

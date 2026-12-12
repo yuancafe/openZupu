@@ -3,25 +3,37 @@ import { IsArray, IsOptional } from 'class-validator';
 export class ImportJsonDto {
   @IsArray()
   @IsOptional()
-  persons?: any[];
+  persons?: unknown[];
 
   @IsArray()
   @IsOptional()
-  kinshipRelations?: any[];
+  kinshipRelations?: unknown[];
 
   @IsArray()
   @IsOptional()
-  events?: any[];
+  events?: unknown[];
 
   @IsArray()
   @IsOptional()
-  sources?: any[];
+  sources?: unknown[];
 
   @IsArray()
   @IsOptional()
-  branches?: any[];
+  branches?: unknown[];
 
   @IsArray()
   @IsOptional()
-  generations?: any[];
+  generations?: unknown[];
+
+  @IsArray()
+  @IsOptional()
+  claims?: unknown[];
+
+  @IsArray()
+  @IsOptional()
+  institutions?: unknown[];
+
+  @IsArray()
+  @IsOptional()
+  places?: unknown[];
 }
