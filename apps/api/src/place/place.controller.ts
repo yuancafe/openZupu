@@ -8,7 +8,6 @@ import {
   Param,
   Delete,
   UseGuards,
-  Query,
   Request,
 } from '@nestjs/common';
 import { PlaceService } from './place.service';

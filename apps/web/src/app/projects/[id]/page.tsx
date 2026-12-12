@@ -390,7 +390,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
             {person.surname ? `${person.surname} ` : ""}{person.givenName || "Unnamed"}
           </Link>
         ) : (
-          <span className="text-slate-400 text-xs italic">Unknown</span>
+          <span className="text-slate-400 text-xs italic">{t("unknown")}</span>
         )}
         {person && (
           <span className="text-[10px] text-slate-500 mt-0.5">
@@ -404,10 +404,10 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
       <div className="flex flex-col items-center space-y-8 min-w-[650px] p-4">
         {/* Grandparents (Gen 2) */}
         <div className="grid grid-cols-4 gap-4 w-full max-w-4xl">
-          <NodeBox person={fParents.father} title={`${t("paternalGrandfather")} (Father's Father)`} />
-          <NodeBox person={fParents.mother} title={`${t("paternalGrandmother")} (Father's Mother)`} />
-          <NodeBox person={mParents.father} title={`${t("maternalGrandfather")} (Mother's Father)`} />
-          <NodeBox person={mParents.mother} title={`${t("maternalGrandmother")} (Mother's Mother)`} />
+          <NodeBox person={fParents.father} title={t("paternalGrandfather")} />
+          <NodeBox person={fParents.mother} title={t("paternalGrandmother")} />
+          <NodeBox person={mParents.father} title={t("maternalGrandfather")} />
+          <NodeBox person={mParents.mother} title={t("maternalGrandmother")} />
         </div>
 
         {/* Connecting Lines Gen 2 -> Gen 1 */}
@@ -550,7 +550,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
           computedRows.push({
             person: spouse,
             generation: current.gen,
-            relationPath: `Spouse of ${person.surname || ""}${person.givenName || "Unnamed"}`,
+            relationPath: zh ? (person.surname || "") + (person.givenName || "") + "的配偶" : `Spouse of ${person.surname || ""}${person.givenName || "Unnamed"}`,
           });
           visited.add(spouse.id);
         }
@@ -561,7 +561,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         queue.push({
           id: child.id,
           gen: current.gen + 1,
-          relation: `Child of ${person.surname || ""}${person.givenName || "Unnamed"}`,
+          relation: zh ? (person.surname || "") + (person.givenName || "") + "的子女" : `Child of ${person.surname || ""}${person.givenName || "Unnamed"}`,
         });
       }
     }
@@ -570,13 +570,21 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
   };
 
   // V1.5 Traditional Chinese Pedigree Rendering Helpers
+  const treeName = (p: Person) => [
+    [p.surname,p.givenName].filter(Boolean).join("") || t("unknown"),
+    p.generationNumber && (zh ? "第" + p.generationNumber + "世" : "Gen " + p.generationNumber),
+    p.birthDate?.split("-")[0],
+  ].filter(Boolean).join(" · ");
+
   const visible = (person?: Person): person is Person => !!person && (!excludeLiving || !person.isLiving);
   const renderVerticalTreeNode = (person: Person, currentGenNum = 1, path = new Set<string>()): React.ReactNode => {
     if (currentGenNum > Math.min(maxGen,50) || path.has(person.id)) return null;
     const nextPath = new Set(path).add(person.id);
-    const children = getChildren(person.id);
+    const children = getChildren(person.id)
+      .map(child => renderVerticalTreeNode(child, currentGenNum + 1, nextPath))
+      .filter(Boolean);
     if (currentGenNum < minGen || !visible(person)) {
-      return <div key={person.id}>{children.map(child => renderVerticalTreeNode(child, currentGenNum+1,nextPath))}</div>;
+      return children.length ? <div key={person.id}>{children}</div> : null;
     }
     const spouses = getSpouses(person.id).filter(visible);
     return (
@@ -619,11 +627,9 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
         {/* Children column stacked vertically on the left */}
         {children.length > 0 && currentGenNum < maxGen && (
           <div className="flex flex-col border-r-2 border-red-500/80 pr-6 relative space-y-2">
-            {children.map((child) => {
-              const childNode = renderVerticalTreeNode(child, currentGenNum + 1, nextPath);
-              if (!childNode) return null;
+            {children.map((childNode, position) => {
               return (
-                <div key={child.id} className="relative">
+                <div key={position} className="relative">
                   {/* Horizontal sibling branch line linking child to vertical sibling column line */}
                   <div className="absolute top-1/2 -right-6 w-6 h-0.5 bg-red-500/80 -translate-y-1/2"></div>
                   {childNode}
@@ -676,72 +682,50 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
     }
 
     return (
-      <div className="flex flex-row-reverse overflow-x-auto gap-6 p-8 bg-[#fdfaf2] border border-amber-200/40 rounded-lg min-h-[550px] font-serif shadow-inner select-none print:bg-white print:border-none print:shadow-none print:p-0">
-        {branchPersons.map(({ person, generation }) => {
-          const { father, mother } = getParents(person.id);
-          const spouses = getSpouses(person.id).filter(visible);
-          const children = getChildren(person.id).filter(visible);
-
-          return (
-            <div 
-              key={person.id} 
-              className="flex-none min-w-[160px] max-w-[400px] border-x-2 border-red-700/30 px-4 flex flex-col justify-between min-h-[480px] relative bg-[#fdfbf6] py-5 shadow-sm hover:shadow-md transition-shadow print:border-red-600/50 print:shadow-none print:bg-white" 
-              style={{ writingMode: "vertical-rl" }}
-            >
-              {/* Top: Gen and Name */}
-              <div className="space-y-4">
-                <div className="flex items-center gap-2 border-b border-red-100 pb-3 mb-3 w-full">
-                  <span className="text-[10px] bg-red-100 text-red-800 px-2 py-0.5 rounded font-sans font-bold tracking-widest" style={{ writingMode: "horizontal-tb" }}>
-                    第 {generation} 世
-                  </span>
-                  {person.avatarUrl && (
-                    <Image unoptimized width={40} height={40} referrerPolicy="no-referrer" src={person.avatarUrl} alt="" className="w-9 h-9 rounded-full border border-red-300 object-cover mt-2" style={{ writingMode: "horizontal-tb" }} />
-                  )}
-                </div>
-                
-                <div className="text-xl font-bold text-red-900 tracking-widest mb-2">
-                  {person.surname}{person.givenName}
-                </div>
-
-                {/* Courtesy / posthumous name details */}
-                <div className="text-[11px] text-slate-600 space-y-1.5 mt-2 leading-relaxed">
-                  {person.courtesyName && <div>字：{person.courtesyName}</div>}
-                  {person.artName && <div>号：{person.artName}</div>}
-                  {person.posthumousName && <div>谥：{person.posthumousName}</div>}
-                  {person.rankInSiblings && <div>排行：{person.rankInSiblings}</div>}
-                </div>
-
-                {/* Relational parents */}
-                <div className="text-xs text-slate-700 font-medium space-y-1.5 mt-4 leading-relaxed border-t border-red-100/50 pt-2">
-                  {visible(father) && <div>父系：{father.surname}{father.givenName}</div>}
-                  {visible(mother) && <div>母系：{mother.surname}{mother.givenName}</div>}
-                  {spouses.length > 0 && (
-                    <div>
-                      配偶：
-                      {spouses.map((s) => `${s.surname || ""}${s.givenName || "氏"}`).join("、")}
-                    </div>
-                  )}
-                </div>
-
-                {/* Life history details */}
-                <div className="text-[11px] text-slate-800 leading-loose mt-4 border-t border-red-100/50 pt-3">
-                  {person.biography || "生卒考证不详。"}
-                  {children.length > 0 && (
-                    <div className="mt-3 text-red-800/80">
-                      子女：
-                      {children.map((c) => `${c.surname}${c.givenName}`).join("、")}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Bottom footer index */}
-              <div className="text-[9px] text-slate-400 font-mono self-start border-t border-slate-100 w-full pt-2 mt-4">
-                ID: {person.id.substring(0, 8)}
-              </div>
-            </div>
-          );
-        })}
+      <div className="registry flex flex-row-reverse overflow-x-auto gap-6 p-8 bg-[#fdfaf2] border border-amber-200/40 rounded-lg min-h-[550px] font-serif shadow-inner print:shadow-none">
+        {Array.from({ length: Math.ceil(branchPersons.length / 4) }, (_, group) => (
+          <section className="registry-sheet" key={group}>
+            {branchPersons.slice(group * 4, group * 4 + 4).map(({ person, generation }) => {
+              const { father, mother } = getParents(person.id);
+              const spouses = getSpouses(person.id).filter(visible);
+              const children = getChildren(person.id).filter(visible);
+              const notes = [
+                person.courtesyName && "字：" + person.courtesyName,
+                person.artName && "号：" + person.artName,
+                person.posthumousName && "谥：" + person.posthumousName,
+                person.rankInSiblings && "排行：" + person.rankInSiblings,
+                visible(father) && "父系：" + (father.surname || "") + (father.givenName || ""),
+                visible(mother) && "母系：" + (mother.surname || "") + (mother.givenName || ""),
+                spouses.length > 0 && "配偶：" + spouses.map(s => (s.surname || "") + (s.givenName || "氏")).join("、"),
+                person.biography,
+                children.length > 0 && "子女：" + children.map(c => (c.surname || "") + (c.givenName || "")).join("、"),
+              ].filter((note): note is string => typeof note === "string" && note.length > 0);
+              // Allow room for the name, dates, generation and portrait on A4.
+              // Dense sheets switch to normal flowing text when printed.
+              const columns = notes.reduce((n, note) => n + Math.ceil(note.length / 34), 0);
+              const dense = columns > (person.avatarUrl ? 4 : 5);
+              return (
+                <article key={person.id} className={dense ? "registry-entry dense" : "registry-entry"}>
+                  <div className="flex items-center gap-3">
+                    <span className="bg-red-100 text-red-800 rounded font-sans font-bold tracking-widest">
+                      第 {person.generationNumber ?? generation} 世
+                    </span>
+                    {person.avatarUrl && (
+                      <Image unoptimized width={40} height={40} referrerPolicy="no-referrer" src={person.avatarUrl} alt="" className="w-9 h-9 rounded-full border border-red-300 object-cover" />
+                    )}
+                  </div>
+                  <h3>{person.surname}{person.givenName}</h3>
+                  {notes.map((note, i) => (
+                    <div key={i} className={note.startsWith("子女：") ? "text-red-800/80" : undefined}>{note}</div>
+                  ))}
+                  <div className="registry-dates">
+                    {person.birthDate || "?"} — {person.deathDate || (person.isLiving ? t("living") : "?")}
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        ))}
       </div>
     );
   };
@@ -1287,8 +1271,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
       {activeTab === "tree" && (
         <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-6 space-y-6 print:hidden">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">{t("rootPerson")}</label>
                 <select
@@ -1298,60 +1282,48 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                 >
                   {persons.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.surname ? `${p.surname} ` : ""}{p.givenName || "Unnamed"}
+                      {treeName(p)}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="flex flex-wrap rounded-md shadow-sm border border-slate-200 p-1 bg-slate-50 gap-1 md:gap-0">
+              <div className="tree-modes">
                 <button
                   onClick={() => setTreeSubTab("descendant")}
-                  className={`py-1.5 px-3 rounded text-xs font-medium transition-all ${
-                    treeSubTab === "descendant" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                  }`}
+                  aria-pressed={treeSubTab === "descendant"}
                 >
                   {t("descendantTree")}
                 </button>
                 <button
                   onClick={() => setTreeSubTab("ancestry")}
-                  className={`py-1.5 px-3 rounded text-xs font-medium transition-all ${
-                    treeSubTab === "ancestry" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                  }`}
+                  aria-pressed={treeSubTab === "ancestry"}
                 >
                   {t("ancestryTree")}
                 </button>
                 <button
                   onClick={() => setTreeSubTab("table")}
-                  className={`py-1.5 px-3 rounded text-xs font-medium transition-all ${
-                    treeSubTab === "table" ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                  }`}
+                  aria-pressed={treeSubTab === "table"}
                 >
                   {t("lineageTable")}
                 </button>
                 <button
                   onClick={() => setTreeSubTab("verticalTree")}
-                  className={`py-1.5 px-3 rounded text-xs font-medium transition-all ${
-                    treeSubTab === "verticalTree" ? "bg-white text-red-600 shadow-sm font-bold" : "text-slate-500 hover:text-slate-700"
-                  }`}
+                  aria-pressed={treeSubTab === "verticalTree"}
                 >
                   {t("verticalTree")}
                 </button>
                 <button
                   onClick={() => setTreeSubTab("verticalRegistry")}
-                  className={`py-1.5 px-3 rounded text-xs font-medium transition-all ${
-                    treeSubTab === "verticalRegistry" ? "bg-white text-red-600 shadow-sm font-bold" : "text-slate-500 hover:text-slate-700"
-                  }`}
+                  aria-pressed={treeSubTab === "verticalRegistry"}
                 >
                   {t("verticalRegistry")}
                 </button>
                 <button
                   onClick={() => setTreeSubTab("fanChart")}
-                  className={`py-1.5 px-3 rounded text-xs font-medium transition-all ${
-                    treeSubTab === "fanChart" ? "bg-white text-amber-700 shadow-sm font-bold" : "text-slate-500 hover:text-slate-700"
-                  }`}
+                  aria-pressed={treeSubTab === "fanChart"}
                 >
-                  🪭 {language === "zh" ? "世系扇形图" : "Fan Chart"}
+                  {language === "zh" ? "世系扇形图" : "Fan Chart"}
                 </button>
               </div>
             </div>
@@ -1360,7 +1332,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
             {(treeSubTab === "verticalTree" || treeSubTab === "verticalRegistry") && (
               <div className="border-t border-slate-100 pt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-slate-50/50 p-4 rounded-lg border border-slate-200/60 animate-fadeIn">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">{t("filterBranchFounder")} (Branch Root)</label>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">{t("filterBranchFounder")}</label>
                   <select
                     value={selectedBranchId || rootPersonId}
                     onChange={(e) => setSelectedBranchId(e.target.value)}
@@ -1368,7 +1340,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                   >
                     {persons.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.surname ? `${p.surname} ` : ""}{p.givenName || "Unnamed"} (Gen {p.generationNumber || "1"})
+                        {treeName(p)}
                       </option>
                     ))}
                   </select>
@@ -1406,7 +1378,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                       onChange={(e) => setExcludeLiving(e.target.checked)}
                       className="rounded border-slate-300 text-red-600 focus:ring-red-500"
                     />
-                    <span><ShieldCheck size={15}/> {t("excludeLiving")}</span>
+                    <span className="inline-flex gap-1 items-center"><ShieldCheck size={15}/> {t("excludeLiving")}</span>
                   </label>
                   
                   <button
@@ -1440,8 +1412,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
                 {treeSubTab === "ancestry" && (
                   <div className="space-y-4">
-                    <h4 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">Paternal/Maternal Ancestors</h4>
-                    <div className="border border-slate-100 rounded-lg p-6 bg-slate-50/50 flex justify-center">
+                    <h4 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">{zh ? "祖先三代" : "Ancestry"}</h4>
+                    <div className="border border-slate-100 rounded-lg p-6 bg-slate-50/50 overflow-x-auto">
                       {renderAncestry(rootPersonId)}
                     </div>
                   </div>
@@ -1449,8 +1421,8 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
 
                 {treeSubTab === "table" && (
                   <div className="space-y-4">
-                    <h4 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">Structured Lineage</h4>
-                    <div className="p-0 border border-slate-200 rounded-lg overflow-hidden">
+                    <h4 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">{zh ? "世系表" : "Lineage table"}</h4>
+                    <div className="p-0 border border-slate-200 rounded-lg overflow-x-auto">
                       <table className="w-full text-left text-sm">
                         <thead className="bg-slate-50 border-b border-slate-200">
                           <tr>
@@ -1471,7 +1443,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                           ) : (
                             generateLineageRows().map(({ person, generation, relationPath }) => (
                               <tr key={person.id} className="hover:bg-slate-50/80">
-                                <td className="px-6 py-4 font-bold text-blue-600">Gen {generation}</td>
+                                <td className="px-6 py-4 font-bold text-blue-600">{zh ? "第" + (person.generationNumber ?? generation) + "世" : "Gen " + (person.generationNumber ?? generation)}</td>
                                 <td className="px-6 py-4 font-semibold text-slate-900">
                                   <Link href={`/projects/${project.id}/persons/${person.id}`} className="hover:text-blue-600">
                                     {person.surname ? `${person.surname} ` : ""}{person.givenName || "Unnamed"}
@@ -1481,7 +1453,7 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                                   {person.sex === "MALE" || person.sex === "Male" ? t("male") : person.sex === "FEMALE" || person.sex === "Female" ? t("female") : t("unknown")}
                                 </td>
                                 <td className="px-6 py-4 text-slate-600">
-                                  {person.birthDate || "?"} to {person.deathDate || (person.isLiving ? t("living") : t("deceased"))}
+                                  {person.birthDate || "?"} – {person.deathDate || (person.isLiving ? t("living") : t("deceased"))}
                                 </td>
                                 <td className="px-6 py-4 text-xs text-slate-500 font-mono">{relationPath}</td>
                               </tr>
@@ -1494,34 +1466,10 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                 )}
 
                 {treeSubTab === "verticalTree" && (
-                  <div className="space-y-4 animate-fadeIn">
-                    <style dangerouslySetInnerHTML={{__html: `
-                      @media print {
-                        body * {
-                          visibility: hidden;
-                        }
-                        #print-pedigree-container, #print-pedigree-container * {
-                          visibility: visible;
-                        }
-                        #print-pedigree-container {
-                          position: absolute;
-                          left: 0;
-                          top: 0;
-                          width: 100% !important;
-                          background: white !important;
-                          color: black !important;
-                          border: none !important;
-                          padding: 0 !important;
-                          margin: 0 !important;
-                        }
-                        @page {
-                          size: landscape;
-                          margin: 1cm;
-                        }
-                      }
-                    `}} />
-                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">苏式行序世系图 (Su-Style Vertical Pedigree Chart)</h4>
-                    <div id="print-pedigree-container" className="p-6 border border-red-200/50 rounded-lg bg-[#faf6ee] overflow-x-auto flex flex-row-reverse justify-center min-h-[450px]">
+                  <div className="space-y-4">
+                    <style>{`@page {size:A4 landscape; margin:1cm}`}</style>
+                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">{t("verticalTree")}</h4>
+                    <div id="print-pedigree-container" className="su-chart p-6 border border-red-200/50 rounded-lg bg-[#faf6ee] overflow-x-auto flex flex-row-reverse min-h-[450px]">
                       {persons.find((p) => p.id === (selectedBranchId || rootPersonId)) ? (
                         renderVerticalTreeNode(byId.get(selectedBranchId || rootPersonId)!)
                       ) : (
@@ -1532,42 +1480,18 @@ function ProjectDetailsContent({ params }: { params: Promise<{ id: string }> }) 
                 )}
 
                 {treeSubTab === "verticalRegistry" && (
-                  <div className="space-y-4 animate-fadeIn">
-                    <style dangerouslySetInnerHTML={{__html: `
-                      @media print {
-                        body * {
-                          visibility: hidden;
-                        }
-                        #print-pedigree-container, #print-pedigree-container * {
-                          visibility: visible;
-                        }
-                        #print-pedigree-container {
-                          position: absolute;
-                          left: 0;
-                          top: 0;
-                          width: 100% !important;
-                          background: white !important;
-                          color: black !important;
-                          border: none !important;
-                          padding: 0 !important;
-                          margin: 0 !important;
-                        }
-                        @page {
-                          size: landscape;
-                          margin: 1cm;
-                        }
-                      }
-                    `}} />
-                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">欧式房志世系记 (Ou-Style Vertical Pedigree Text Registry)</h4>
-                    <div id="print-pedigree-container" className="p-0 border border-red-200/50 rounded-lg overflow-hidden">
+                  <div className="space-y-4">
+                    <style>{`@page {size:A4 landscape; margin:1cm}`}</style>
+                    <h4 className="text-sm font-semibold text-red-800 uppercase tracking-wider mb-2 print:hidden">{t("verticalRegistry")}</h4>
+                    <div id="print-pedigree-container" className="p-0 border border-red-200/50 rounded-lg">
                       {renderVerticalRegistry()}
                     </div>
                   </div>
                 )}
 
                 {treeSubTab === "fanChart" && (
-                  <div className="space-y-4 animate-fadeIn">
-                    <h4 className="text-sm font-semibold text-amber-800 uppercase tracking-wider mb-2">🪭 世系扇形图 (Radial Fan Chart)</h4>
+                  <div className="space-y-4">
+                    <h4 className="text-sm font-semibold text-amber-800 uppercase tracking-wider mb-2">{zh ? "世系扇形图" : "Fan chart"}</h4>
                     {renderFanChart()}
                   </div>
                 )}

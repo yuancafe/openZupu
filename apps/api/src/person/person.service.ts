@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@openzupu/database';
 
@@ -13,14 +17,20 @@ export class PersonService {
   }
 
   async findAll(projectId?: string, userId?: string, isSystemAdmin = false) {
-    const include = { nativePlace: true, residencePlace: true, ancestralPlace: true };
+    const include = {
+      nativePlace: true,
+      residencePlace: true,
+      ancestralPlace: true,
+    };
     if (!isSystemAdmin && !userId) throw new ForbiddenException();
     return this.prisma.person.findMany({
       where: {
         projectId,
-        project: isSystemAdmin ? undefined : {
-          OR: [{ ownerId: userId }, { members: { some: { userId } } }],
-        },
+        project: isSystemAdmin
+          ? undefined
+          : {
+              OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+            },
       },
       include,
     });
@@ -38,16 +48,29 @@ export class PersonService {
     if (!person) return null;
 
     const projectId = person.projectId;
-    const [occupations, statusRecords, socialAssociations, customFields] = await Promise.all([
-      this.prisma.officeOccupation.findMany({ where: { personId: id, projectId } }),
-      this.prisma.statusRecord.findMany({ where: { personId: id, projectId } }),
-      this.prisma.socialAssociation.findMany({
-        where: { projectId, OR: [{ fromId: id }, { toId: id }] },
-      }),
-      this.prisma.customField.findMany({ where: { entityType: 'PERSON', entityId: id } }),
-    ]);
+    const [occupations, statusRecords, socialAssociations, customFields] =
+      await Promise.all([
+        this.prisma.officeOccupation.findMany({
+          where: { personId: id, projectId },
+        }),
+        this.prisma.statusRecord.findMany({
+          where: { personId: id, projectId },
+        }),
+        this.prisma.socialAssociation.findMany({
+          where: { projectId, OR: [{ fromId: id }, { toId: id }] },
+        }),
+        this.prisma.customField.findMany({
+          where: { entityType: 'PERSON', entityId: id },
+        }),
+      ]);
 
-    return { ...person, occupations, statusRecords, socialAssociations, customFields };
+    return {
+      ...person,
+      occupations,
+      statusRecords,
+      socialAssociations,
+      customFields,
+    };
   }
 
   async update(id: string, data: Prisma.PersonUncheckedUpdateInput) {
@@ -63,7 +86,11 @@ export class PersonService {
     });
   }
 
-  async findGeneticMatches(personId: string, userId: string, isSystemAdmin = false) {
+  async findGeneticMatches(
+    personId: string,
+    userId: string,
+    isSystemAdmin = false,
+  ) {
     const person = await this.prisma.person.findUnique({
       where: { id: personId },
     });
@@ -91,39 +118,51 @@ export class PersonService {
     }
 
     // If target has no DNA markers or haplogroups, return empty list
-    if (!person.patrilinealDna && !person.matrilinealDna && !person.dnaMarkers) {
+    if (
+      !person.patrilinealDna &&
+      !person.matrilinealDna &&
+      !person.dnaMarkers
+    ) {
       return [];
     }
 
-    // Load all candidates from projects the user is authorized to read
-    let candidates: any[] = [];
-    if (isSystemAdmin) {
-      candidates = await this.prisma.person.findMany({
-        where: { id: { not: personId } },
-      });
-    } else {
-      candidates = await this.prisma.person.findMany({
-        where: {
-          id: { not: personId },
-          project: {
-            OR: [
-              { ownerId: userId },
-              { members: { some: { userId } } },
-            ],
-          },
-        },
-      });
-    }
+    // Restrict both the visibility scope and the columns fetched for matching.
+    const candidates = await this.prisma.person.findMany({
+      where: {
+        id: { not: personId },
+        project: isSystemAdmin
+          ? undefined
+          : {
+              OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+            },
+      },
+      select: {
+        id: true,
+        surname: true,
+        givenName: true,
+        sex: true,
+        patrilinealDna: true,
+        matrilinealDna: true,
+        dnaMarkers: true,
+      },
+    });
 
-    const matches = [];
+    const matches: {
+      person: Omit<(typeof candidates)[number], 'dnaMarkers'>;
+      score: number;
+      reasons: string[];
+    }[] = [];
 
     for (const c of candidates) {
       let score = 0;
-      let reason = [];
+      const reason: string[] = [];
 
       // 1. Patrilineal DNA (Y-DNA Haplogroup) Match (Weight: 50)
       if (person.patrilinealDna && c.patrilinealDna) {
-        if (person.patrilinealDna.trim().toLowerCase() === c.patrilinealDna.trim().toLowerCase()) {
+        if (
+          person.patrilinealDna.trim().toLowerCase() ===
+          c.patrilinealDna.trim().toLowerCase()
+        ) {
           score += 50;
           reason.push('Patrilineal Y-DNA haplogroup match');
         }
@@ -131,7 +170,10 @@ export class PersonService {
 
       // 2. Matrilineal DNA (mtDNA Haplogroup) Match (Weight: 50)
       if (person.matrilinealDna && c.matrilinealDna) {
-        if (person.matrilinealDna.trim().toLowerCase() === c.matrilinealDna.trim().toLowerCase()) {
+        if (
+          person.matrilinealDna.trim().toLowerCase() ===
+          c.matrilinealDna.trim().toLowerCase()
+        ) {
           score += 50;
           reason.push('Matrilineal mtDNA haplogroup match');
         }
@@ -141,7 +183,6 @@ export class PersonService {
       if (person.dnaMarkers && c.dnaMarkers) {
         const parseMarkers = (markerStr: string): Map<string, string[]> => {
           const m = new Map<string, string[]>();
-          const pairs = markerStr.split(';');
           // fall back to comma if semicolon is not used to separate pairs
           const delimiter = markerStr.includes(';') ? ';' : ',';
           const splitPairs = markerStr.split(delimiter);
@@ -149,7 +190,10 @@ export class PersonService {
             const parts = pair.split('=');
             if (parts.length === 2) {
               const locus = parts[0].trim().toLowerCase();
-              const alleles = parts[1].split('/').flatMap(v => v.split(',')).map(a => a.trim());
+              const alleles = parts[1]
+                .split('/')
+                .flatMap((v) => v.split(','))
+                .map((a) => a.trim());
               m.set(locus, alleles);
             } else {
               const val = pair.trim().toLowerCase();
@@ -171,7 +215,7 @@ export class PersonService {
           if (mapB.has(locus)) {
             sharedLoci++;
             const allelesB = mapB.get(locus)!;
-            const hasSharedAllele = allelesA.some(a => allelesB.includes(a));
+            const hasSharedAllele = allelesA.some((a) => allelesB.includes(a));
             if (hasSharedAllele) {
               matchingLoci++;
             }
@@ -182,7 +226,9 @@ export class PersonService {
           const matchPercent = matchingLoci / sharedLoci;
           const markerPoints = Math.round(matchPercent * 50);
           score += markerPoints;
-          reason.push(`DNA STR Markers match: ${matchingLoci}/${sharedLoci} matching loci (${Math.round(matchPercent * 100)}%)`);
+          reason.push(
+            `DNA STR Markers match: ${matchingLoci}/${sharedLoci} matching loci (${Math.round(matchPercent * 100)}%)`,
+          );
         }
       }
 

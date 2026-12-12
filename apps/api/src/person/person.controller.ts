@@ -16,6 +16,8 @@ import { PersonService } from './person.service';
 import { CreatePersonDto } from './dto/create-person.dto';
 import { UpdatePersonDto } from './dto/update-person.dto';
 
+type AuthenticatedRequest = { user: { userId: string; role: string } };
+
 @Controller('persons')
 @ApiTags('Person')
 @UseGuards(AuthGuard('jwt'))
@@ -28,9 +30,16 @@ export class PersonController {
   }
 
   @Get()
-  findAll(@Request() req: any, @Query('projectId') projectId?: string) {
-    const isSystemAdmin = req.user?.role === 'ADMIN';
-    return this.personService.findAll(projectId, req.user?.userId, isSystemAdmin);
+  findAll(
+    @Request() req: AuthenticatedRequest,
+    @Query('projectId') projectId?: string,
+  ) {
+    const isSystemAdmin = req.user.role === 'ADMIN';
+    return this.personService.findAll(
+      projectId,
+      req.user.userId,
+      isSystemAdmin,
+    );
   }
 
   @Get(':id')
@@ -49,8 +58,15 @@ export class PersonController {
   }
 
   @Get(':id/genetic-matches')
-  findGeneticMatches(@Param('id') id: string, @Request() req: any) {
-    const isSystemAdmin = req.user?.role === 'ADMIN';
-    return this.personService.findGeneticMatches(id, req.user?.userId, isSystemAdmin);
+  findGeneticMatches(
+    @Param('id') id: string,
+    @Request() req: AuthenticatedRequest,
+  ) {
+    const isSystemAdmin = req.user.role === 'ADMIN';
+    return this.personService.findGeneticMatches(
+      id,
+      req.user.userId,
+      isSystemAdmin,
+    );
   }
 }

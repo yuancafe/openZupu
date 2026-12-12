@@ -1,5 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsString, IsUrl, IsOptional, IsInt, Min, Max, IsNotEmpty } from 'class-validator';
+import {
+  IsString,
+  IsUrl,
+  IsOptional,
+  IsInt,
+  Min,
+  Max,
+  IsNotEmpty,
+} from 'class-validator';
 
 export class CreatePeerDto {
   @IsString()

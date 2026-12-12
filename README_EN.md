@@ -55,7 +55,7 @@ pnpm dev
 Use an empty development database for the first run. `db:push` changes the target schema. Visit the [web app](http://localhost:3000/login), [API health check](http://localhost:3001/api) and [API reference](http://localhost:3001/api/docs). Avoid assigning the same `PORT` to both services.
 
 ```sh
-pnpm --filter api test --runInBand
+pnpm --filter api exec jest --runInBand
 pnpm build
 ```
 

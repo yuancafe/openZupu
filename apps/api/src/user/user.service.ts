@@ -37,9 +37,11 @@ export class UserService {
 
   async update(id: string, data: Prisma.UserUpdateInput) {
     if (data.password) {
-      await this.prisma.refreshToken.deleteMany({
-        where: { userId: id },
-      }).catch(() => {});
+      await this.prisma.refreshToken
+        .deleteMany({
+          where: { userId: id },
+        })
+        .catch(() => {});
     }
     return this.prisma.user.update({
       where: { id },

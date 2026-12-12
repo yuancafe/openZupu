@@ -12,9 +12,11 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { UserService } from './user.service';
-import { CreateUserDto } from './dto/create-user.dto';
+import { CreateUserDto, UserRole } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import * as bcrypt from 'bcrypt';
+
+type AccountRequest = { user: { userId: string; role: string } };
 
 @Controller('users')
 export class UserController {
@@ -22,9 +24,12 @@ export class UserController {
 
   @Post()
   @UseGuards(AuthGuard('jwt'))
-  async create(@Body() createUserDto: CreateUserDto, @Request() req: any) {
+  async create(
+    @Body() createUserDto: CreateUserDto,
+    @Request() req: AccountRequest,
+  ) {
     // Only administrators can create ADMIN users
-    if (createUserDto.role === 'ADMIN' && req.user.role !== 'ADMIN') {
+    if (createUserDto.role === UserRole.ADMIN && req.user.role !== 'ADMIN') {
       throw new ForbiddenException(
         'Only administrators can create ADMIN users',
       );
@@ -52,17 +57,19 @@ export class UserController {
   async update(
     @Param('id') id: string,
     @Body() updateUserDto: UpdateUserDto,
-    @Request() req: any,
+    @Request() req: AccountRequest,
   ) {
     if (req.user.userId !== id && req.user.role !== 'ADMIN') {
       throw new ForbiddenException('You can only update your own user profile');
     }
 
     if (req.user.role !== 'ADMIN' && updateUserDto.role !== undefined) {
-      throw new ForbiddenException('Only administrators may change account roles');
+      throw new ForbiddenException(
+        'Only administrators may change account roles',
+      );
     }
 
-    const updateData: any = { ...updateUserDto };
+    const updateData = { ...updateUserDto };
     if (updateUserDto.password) {
       updateData.password = await bcrypt.hash(updateUserDto.password, 12);
     }
@@ -72,7 +79,7 @@ export class UserController {
 
   @Delete(':id')
   @UseGuards(AuthGuard('jwt'))
-  async remove(@Param('id') id: string, @Request() req: any) {
+  async remove(@Param('id') id: string, @Request() req: AccountRequest) {
     if (req.user.userId !== id && req.user.role !== 'ADMIN') {
       throw new ForbiddenException('You can only delete your own user profile');
     }

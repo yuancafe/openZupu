@@ -14,12 +14,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         ExtractJwt.fromAuthHeaderAsBearerToken(),
-        (req: any) => {
-          let token = null;
-          if (req && req.cookies) {
-            token = req.cookies['token'];
-          }
-          return token;
+        (req: { cookies?: Record<string, unknown> }) => {
+          const token = req?.cookies?.token;
+          return typeof token === 'string' ? token : null;
         },
       ]),
       ignoreExpiration: false,
@@ -27,7 +24,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: {
+  validate(payload: {
     sub?: string;
     username?: string;
     role?: string;
@@ -39,12 +36,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       payload.tokenUse === 'refresh' ||
       (payload.role !== 'USER' && payload.role !== 'ADMIN')
     ) {
-      throw new UnauthorizedException('Expected an access token');
+      return Promise.reject(
+        new UnauthorizedException('Expected an access token'),
+      );
     }
-    return {
+    return Promise.resolve({
       userId: payload.sub,
       username: payload.username,
       role: payload.role,
-    };
+    });
   }
 }

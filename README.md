@@ -55,7 +55,7 @@ pnpm dev
 `db:push` 会修改目标数据库结构，首次开发请使用空库。访问 [前端](http://localhost:3000/login)、[API 健康检查](http://localhost:3001/api) 和 [接口文档](http://localhost:3001/api/docs)。不要给前后端进程同时设置相同的 `PORT`。
 
 ```sh
-pnpm --filter api test --runInBand
+pnpm --filter api exec jest --runInBand
 pnpm build
 ```
 

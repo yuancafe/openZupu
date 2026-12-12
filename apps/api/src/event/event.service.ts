@@ -20,10 +20,7 @@ export class EventService {
 
     const projectFilter = {
       project: {
-        OR: [
-          { ownerId: userId },
-          { members: { some: { userId } } },
-        ],
+        OR: [{ ownerId: userId }, { members: { some: { userId } } }],
       },
     };
 

@@ -1,4 +1,3 @@
-/* eslint-disable */
 import { validate } from 'class-validator';
 import { CreatePersonDto } from './dto/create-person.dto';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -8,10 +7,10 @@ import { NotFoundException } from '@nestjs/common';
 
 describe('PersonService', () => {
   let service: PersonService;
-  let mockPrisma: any;
+  let mockPrisma: ReturnType<typeof createPrismaMock>;
 
-  beforeEach(async () => {
-    mockPrisma = {
+  function createPrismaMock() {
+    return {
       project: {
         findFirst: jest.fn(),
       },
@@ -26,7 +25,10 @@ describe('PersonService', () => {
         delete: jest.fn(),
       },
     };
+  }
 
+  beforeEach(async () => {
+    mockPrisma = createPrismaMock();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PersonService,
@@ -47,15 +49,34 @@ describe('PersonService', () => {
   it('loads map coordinates for administrators and ordinary members', async () => {
     for (const admin of [true, false]) {
       await service.findAll('p1', 'me', admin);
-      expect(mockPrisma.person.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-        where: expect.objectContaining({ projectId: 'p1' }),
-        include: { nativePlace: true, ancestralPlace: true, residencePlace: true },
-      }));
+      expect(mockPrisma.person.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: {
+            projectId: 'p1',
+            project: admin
+              ? undefined
+              : {
+                  OR: [
+                    { ownerId: 'me' },
+                    { members: { some: { userId: 'me' } } },
+                  ],
+                },
+          },
+          include: {
+            nativePlace: true,
+            ancestralPlace: true,
+            residencePlace: true,
+          },
+        }),
+      );
     }
   });
 
   it('accepts era dates and rejects markup and fractional generations', async () => {
-    const dto = Object.assign(new CreatePersonDto(), { projectId: 'p', birthDate: '清咸丰三年正月初一' });
+    const dto = Object.assign(new CreatePersonDto(), {
+      projectId: 'p',
+      birthDate: '清咸丰三年正月初一',
+    });
     expect(await validate(dto)).toHaveLength(0);
     dto.birthDate = '<invalid>';
     dto.generationNumber = 1.5;
@@ -65,7 +86,9 @@ describe('PersonService', () => {
   describe('findGeneticMatches', () => {
     it('should throw NotFoundException if person not found', async () => {
       mockPrisma.person.findUnique.mockResolvedValue(null);
-      await expect(service.findGeneticMatches('999', 'user-1')).rejects.toThrow(NotFoundException);
+      await expect(service.findGeneticMatches('999', 'user-1')).rejects.toThrow(
+        NotFoundException,
+      );
     });
 
     it('should calculate genetic matching score correctly', async () => {
@@ -94,8 +117,12 @@ describe('PersonService', () => {
       const results = await service.findGeneticMatches('p-1', 'user-1');
       expect(results).toHaveLength(1);
       expect(results[0].score).toBe(150); // 50 (Y-DNA) + 50 (mtDNA) + 50 (markers)
-      expect(results[0].reasons).toContain('Patrilineal Y-DNA haplogroup match');
-      expect(results[0].reasons).toContain('Matrilineal mtDNA haplogroup match');
+      expect(results[0].reasons).toContain(
+        'Patrilineal Y-DNA haplogroup match',
+      );
+      expect(results[0].reasons).toContain(
+        'Matrilineal mtDNA haplogroup match',
+      );
     });
   });
 });

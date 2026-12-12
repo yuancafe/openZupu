@@ -28,7 +28,10 @@ export class EventController {
   }
 
   @Get()
-  findAll(@Request() req: any, @Query('projectId') projectId?: string) {
+  findAll(
+    @Request() req: { user?: { userId: string; role: string } },
+    @Query('projectId') projectId?: string,
+  ) {
     const isSystemAdmin = req.user?.role === 'ADMIN';
     return this.service.findAll(projectId, req.user?.userId, isSystemAdmin);
   }

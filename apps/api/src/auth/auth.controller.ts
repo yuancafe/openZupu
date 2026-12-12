@@ -18,6 +18,8 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { Public } from './public.decorator';
 
+type SessionRequest = { cookies?: { refreshToken?: string } };
+
 @Controller('auth')
 export class AuthController {
   constructor(
@@ -62,14 +64,21 @@ export class AuthController {
       where: { username: 'guest' },
       include: { memberships: { select: { role: true } } },
     });
-    if (!user || user.role !== 'USER' || user.email !== 'guest@openzupu.demo' ||
-        user.memberships.some(m => m.role !== 'VIEWER')) {
+    if (
+      !user ||
+      user.role !== 'USER' ||
+      user.email !== 'guest@openzupu.demo' ||
+      user.memberships.some((m) => m.role !== 'VIEWER')
+    ) {
       throw new UnauthorizedException();
     }
     return this.startSession(user, res);
   }
 
-  private async startSession(user: { id: string; username: string; role: string }, res: express.Response) {
+  private async startSession(
+    user: { id: string; username: string; role: string },
+    res: express.Response,
+  ) {
     const tokens = await this.authService.login(user);
 
     // Set HTTP-only cookies
@@ -93,7 +102,8 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('register')
   async register(@Body() body: RegisterDto) {
-    if (this.mode().demo) throw new ForbiddenException('Registration disabled on the demo');
+    if (this.mode().demo)
+      throw new ForbiddenException('Registration disabled on the demo');
     const { username, email, password } = body;
 
     const existing = await this.prisma.user.findUnique({
@@ -112,14 +122,21 @@ export class AuthController {
       },
     });
 
-    const { password: _, ...result } = user;
-    return result;
+    const {
+      id,
+      username: name,
+      email: address,
+      role,
+      createdAt,
+      updatedAt,
+    } = user;
+    return { id, username: name, email: address, role, createdAt, updatedAt };
   }
 
   @Public()
   @Post('refresh')
   async refresh(
-    @Request() req: any,
+    @Request() req: SessionRequest,
     @Res({ passthrough: true }) res: express.Response,
   ) {
     const refreshToken = req.cookies?.refreshToken;
@@ -149,7 +166,7 @@ export class AuthController {
   @Public()
   @Post('logout')
   async logout(
-    @Request() req: any,
+    @Request() req: SessionRequest,
     @Res({ passthrough: true }) res: express.Response,
   ) {
     const refreshToken = req.cookies?.refreshToken;

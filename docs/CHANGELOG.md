@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Corrected GEDCOM parsing, normalized child-to-parent relations, checked ancestry cycles, and restricted access to records in other books.
+- Paginated the registry for A4 printing, protected long biographies from column overlap and distinguished chart roots with identical names.
 - Corrected statistics, dates, location fields, map filtering, and chart links. Updated demo data to 210 fictional records.
 - Web sessions now use first-party HttpOnly cookies with one refresh per tab at a time. The demo uses a read-only guest.
 

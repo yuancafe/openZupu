@@ -18,7 +18,7 @@ describe('JwtStrategy', () => {
       delete process.env.JWT_SECRET;
 
       expect(() => {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
+
         const { JwtStrategy } = require('./jwt.strategy');
         new JwtStrategy();
       }).toThrow(/JWT_SECRET.*required/);
@@ -29,7 +29,7 @@ describe('JwtStrategy', () => {
       delete process.env.JWT_SECRET;
 
       expect(() => {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
+
         const { JwtStrategy } = require('./jwt.strategy');
         new JwtStrategy();
       }).not.toThrow();
@@ -40,7 +40,7 @@ describe('JwtStrategy', () => {
       process.env.JWT_SECRET = 'dev-secret';
 
       expect(() => {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
+
         const { JwtStrategy } = require('./jwt.strategy');
         new JwtStrategy();
       }).not.toThrow();
@@ -51,7 +51,7 @@ describe('JwtStrategy', () => {
       process.env.JWT_SECRET = 'some-secret';
 
       expect(() => {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
+
         const { JwtStrategy } = require('./jwt.strategy');
         new JwtStrategy();
       }).not.toThrow();
@@ -69,7 +69,7 @@ describe('JwtStrategy', () => {
 
     it('should map JWT payload to user object', async () => {
       process.env.JWT_SECRET = 'dev-secret';
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
+
       const { JwtStrategy } = require('./jwt.strategy');
       const strategy = new JwtStrategy();
       const result = await strategy.validate({
